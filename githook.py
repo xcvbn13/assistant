@@ -173,8 +173,7 @@ async def clone_repo(url: str, config: dict) -> str:
 
 
 async def _check_repo(repo_path: Path, config: dict) -> str | None:
-    """Periksa satu repo. Return pesan jika ada perubahan, None jika tidak."""
-
+    """Periksa satu repo. Update bot branch via fast-forward, trigger scan."""
     target = config["git"]["target_branch"]
     bot = config["git"]["bot_branch"]
 
@@ -182,29 +181,25 @@ async def _check_repo(repo_path: Path, config: dict) -> str | None:
     if rc != 0:
         return f"❌ {repo_path.name}: gagal fetch — {err}"
 
-    rc, _, err = await _run_git(repo_path, "checkout", bot)
-    if rc != 0:
-        logger.info("Branch %s belum ada di %s, mencoba membuat dari origin/%s", bot, repo_path.name, target)
-        rc2, _, err2 = await _run_git(repo_path, "checkout", "-b", bot, f"origin/{target}")
-        if rc2 != 0:
-            return f"❌ {repo_path.name}: gagal checkout {bot} — {err2}"
-        return f"🆕 {repo_path.name}: branch `{bot}` dibuat dari `{target}`"
-
     rc, _, _ = await _run_git(repo_path, "merge-base", "--is-ancestor", bot, f"origin/{target}")
     if rc != 0:
         return None
 
-    logger.info("Perubahan terdeteksi di %s — %s lebih mutakhir dari %s", repo_path.name, target, bot)
+    logger.info("Perubahan di %s — %s lebih baru dari %s", repo_path.name, target, bot)
 
-    rc, _, err = await _run_git(repo_path, "merge", f"origin/{target}", timeout=120)
+    rc, _, err = await _run_git(
+        repo_path, "fetch", ".",
+        f"origin/{target}:refs/heads/{bot}",
+        timeout=120,
+    )
     if rc != 0:
-        return f"❌ {repo_path.name}: gagal merge — {err}"
+        return f"❌ {repo_path.name}: gagal update `{bot}` — {err}"
 
     knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / repo_path.name
     scan_result = await asyncio.to_thread(scan_project, repo_path.name, repo_path, knowledge_dir, config)
 
     return (
-        f"🔄 **{repo_path.name}**: branch `{target}` memiliki commit baru → merged ke `{bot}`.\n"
+        f"🔄 **{repo_path.name}**: `{target}` baru → `{bot}` diperbarui.\n"
         f"📝 Knowledge: {scan_result}"
     )
 
@@ -217,7 +212,7 @@ async def _setup_new_repo(repo_path: Path, config: dict) -> str | None:
 
     await _run_git(repo_path, "fetch", "origin", timeout=60)
 
-    rc, _, _ = await _run_git(repo_path, "rev-parse", "--verify", bot, timeout=10)
+    rc, _, _ = await _run_git(repo_path, "checkout", bot, timeout=10)
     if rc == 0:
         return None
 

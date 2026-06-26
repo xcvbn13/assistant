@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=raspberry_techno
 WorkingDirectory=/home/raspberry_techno/assistant
-Environment="PATH=/home/raspberry_techno/assistant/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PATH=/home/raspberry_techno/assistant/.venv/bin:/home/raspberry_techno/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart=/home/raspberry_techno/assistant/.venv/bin/python /home/raspberry_techno/assistant/main.py
 Restart=always
 RestartSec=10
