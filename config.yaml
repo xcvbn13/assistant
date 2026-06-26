@@ -4,7 +4,7 @@
 
 paths:
   base_dir: "~/assistant"
-  repos_dir: "~/assistant/repos"
+  repos_dir: "/mnt/koleksi-si-laki-laki/project"
   knowledge_dir: "~/assistant/knowledge"
   plans_dir: "~/assistant/plans"
   logs_dir: "~/assistant/logs"
