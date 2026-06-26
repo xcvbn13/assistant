@@ -111,22 +111,23 @@ chmod 600 ~/assistant/.env
 
 ---
 
-## Langkah 7 — Setup SSH Key untuk Git (Repositori Privat)
+## Langkah 7 — Setup Deploy Key untuk Repo Privat
 
-Jika proyek yang mau di-clone bersifat privat, RPi butuh akses SSH:
+`install.sh` sudah otomatis:
+1. Generate SSH key (`~/.ssh/id_ed25519`)
+2. Tambah host key GitHub & GitLab ke `known_hosts`
 
-```bash
-# Generate SSH key (kalau belum punya)
-ssh-keygen -t ed25519 -C "raspberry_techno@rpi" -f ~/.ssh/id_ed25519 -N ""
+Jika repo bersifat privat, **tambahkan public key** ke GitHub/GitLab:
 
-# Tampilkan public key — copy ke GitHub/GitLab (Settings → Deploy Keys)
+```
+# Lihat public key (copy output-nya)
 cat ~/.ssh/id_ed25519.pub
-
-# Tambah ke GitHub: https://github.com/<org>/<repo>/settings/keys/new
-# Tambah ke GitLab: https://gitlab.com/<org>/<repo>/-/settings/repository
 ```
 
-> `install.sh` sudah otomatis menambahkan SSH host key GitHub & GitLab.
+- **GitHub:** Masuk repo → Settings → Deploy Keys → Add deploy key
+- **GitLab:** Masuk repo → Settings → Repository → Deploy Keys → Add
+
+Setelah itu, clone via Telegram (`/clone <url>`) seharusnya berhasil.
 
 ---
 

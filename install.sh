@@ -114,6 +114,29 @@ for host in github.com gitlab.com; do
     fi
 done
 
+# Generate SSH key untuk akses git (jika belum ada)
+info "Memeriksa SSH key..."
+if [[ -f ~/.ssh/id_ed25519 && -f ~/.ssh/id_ed25519.pub ]]; then
+    success "SSH key sudah ada: $(cat ~/.ssh/id_ed25519.pub | cut -d' ' -f1-2)"
+else
+    info "Membuat SSH key baru..."
+    ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N "" -q
+    chmod 600 ~/.ssh/id_ed25519
+    chmod 644 ~/.ssh/id_ed25519.pub
+    PUBLIC_KEY=$(cat ~/.ssh/id_ed25519.pub)
+    success "SSH key dibuat"
+    echo ""
+    echo -e "${YELLOW}  ╔════════════════════════════════════════════════════════════╗${NC}"
+    echo -e "${YELLOW}  ║  Tambahkan deploy key ini ke GitHub/GitLab repo kamu     ║${NC}"
+    echo -e "${YELLOW}  ╚════════════════════════════════════════════════════════════╝${NC}"
+    echo ""
+    echo "  $PUBLIC_KEY"
+    echo ""
+    echo -e "  GitHub: Repo Settings → Deploy Keys → Add deploy key"
+    echo -e "  GitLab: Repo Settings → Repository → Deploy Keys"
+    echo ""
+fi
+
 # ─── 3. Install opencode ──────────────────────────────────────────────────────
 section "3/8 — Install opencode CLI"
 

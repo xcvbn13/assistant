@@ -34,6 +34,11 @@ async def _run_git(repo_path: Path, *args: str, timeout: int = 60) -> tuple[int,
         return -1, "", str(e)
 
 
+def _is_ssh_url(url: str) -> bool:
+    """Deteksi apakah URL berupa SSH (git@host:org/repo.git)."""
+    return url.startswith("git@") or url.startswith("ssh://")
+
+
 def _extract_repo_name(url: str) -> str:
     """Ekstrak nama repo dari URL git (GitHub/GitLab/dll)."""
     name = url.rstrip("/").split("/")[-1]
@@ -42,11 +47,41 @@ def _extract_repo_name(url: str) -> str:
     return name
 
 
+async def _ensure_ssh_key() -> str | None:
+    """Generate SSH key jika belum ada. Balikkan isi public key atau None."""
+    key_path = Path.home() / ".ssh" / "id_ed25519"
+    pub_path = key_path.with_suffix(".pub")
+
+    if key_path.exists() and pub_path.exists():
+        return pub_path.read_text(encoding="utf-8").strip()
+
+    key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    proc = await asyncio.create_subprocess_exec(
+        "ssh-keygen", "-t", "ed25519",
+        "-f", str(key_path), "-N", "", "-q",
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    rc = await asyncio.wait_for(proc.wait(), timeout=15)
+    if rc != 0:
+        return None
+
+    if key_path.exists():
+        key_path.chmod(0o600)
+
+    if pub_path.exists():
+        pub = pub_path.read_text(encoding="utf-8").strip()
+        return pub
+
+    return None
+
+
 async def clone_repo(url: str, config: dict) -> str:
     """
     Clone repo dari URL ke repos/, setup bot branch, lalu scan otomatis.
 
-    Mengembalikan pesan hasil untuk dikirim ke Telegram.
+    Mengembalikan pesan hasil untuk kirim ke Telegram.
     """
     repos_dir = Path(config["paths"]["repos_dir"]).expanduser()
     repos_dir.mkdir(parents=True, exist_ok=True)
@@ -57,9 +92,27 @@ async def clone_repo(url: str, config: dict) -> str:
     if target_path.exists():
         return f"⚠️  **{name}** sudah ada di repos/. Gunakan /scan untuk memindai ulang."
 
+    if _is_ssh_url(url):
+        pubkey = await _ensure_ssh_key()
+        if pubkey:
+            logger.info("SSH key tersedia: %.50s...", pubkey)
+
     logger.info("Clone %s → %s", url, target_path)
     rc, _, err = await _run_git(repos_dir, "clone", "--filter=blob:none", url, name, timeout=300)
     if rc != 0:
+        if "Permission denied" in err or "could not read" in err.lower() or "Host key verification" in err:
+            pubkey = await _ensure_ssh_key()
+            if pubkey:
+                return (
+                    f"❌ Gagal clone **{name}** — RPi tidak punya akses ke repositori.\n\n"
+                    f"```\n{err[:300]}\n```\n\n"
+                    f"**Kemungkinan solusi:**\n"
+                    f"1. SSH key berikut belum didaftarkan ke GitHub/GitLab:\n"
+                    f"   ```\n{pubkey}\n```\n"
+                    f"2. Tambahkan key di repositori → Settings → Deploy Keys\n"
+                    f"3. Atau gunakan mode HTTPS untuk repo publik\n"
+                    f"4. Setelah key terdaftar, ulangi: `/clone {url}`"
+                )
         return f"❌ Gagal clone **{name}**:\n```\n{err[-400:]}\n```"
 
     target = config["git"]["target_branch"]
