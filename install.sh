@@ -255,11 +255,30 @@ fi
 # ─── 7. Struktur direktori ────────────────────────────────────────────────────
 section "7/8 — Membuat struktur direktori"
 
-mkdir -p "${ASSISTANT_DIR}/repos"
+# Baca repos_dir dari config.yaml (parse sederhana via grep)
+REPOS_DIR=$(grep -oP 'repos_dir:\s*"\K[^"]+' "${ASSISTANT_DIR}/config.yaml" 2>/dev/null || echo "${ASSISTANT_DIR}/repos")
+repos_expanded=$(eval echo "${REPOS_DIR}")
+
+mkdir -p "${repos_expanded}"
 mkdir -p "${ASSISTANT_DIR}/knowledge"
 mkdir -p "${ASSISTANT_DIR}/plans"
 mkdir -p "${ASSISTANT_DIR}/logs/messages"
 mkdir -p "${ASSISTANT_DIR}/logs/errors"
+
+# Jika repos_dir di luar home (misal /mnt/...), pastikan akses user
+if [[ "${repos_expanded}" != "${ASSISTANT_DIR}/repos" && ! -w "${repos_expanded}" ]]; then
+    echo ""
+    echo -e "${YELLOW}  ╔══════════════════════════════════════════════════════╗${NC}"
+    echo -e "${YELLOW}  ║  ${repos_expanded} tidak writable.                    ║${NC}"
+    echo -e "${YELLOW}  ║  Jalankan perintah berikut:                         ║${NC}"
+    echo -e "${YELLOW}  ╚══════════════════════════════════════════════════════╝${NC}"
+    echo ""
+    echo "    sudo chown -R \$(whoami):\$(whoami) \"${repos_expanded%/*}\""
+    echo ""
+    echo "  Lalu jalankan ulang script ini."
+    echo ""
+fi
+
 success "Struktur direktori siap"
 
 # ─── 8. Systemd service ───────────────────────────────────────────────────────

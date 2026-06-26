@@ -136,7 +136,15 @@ async def clone_repo(url: str, config: dict, target_branch: str | None = None) -
     Returns: pesan hasil untuk kirim ke Telegram.
     """
     repos_dir = Path(config["paths"]["repos_dir"]).expanduser()
-    repos_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        repos_dir.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        return (
+            f"❌ Tidak bisa menulis ke `{repos_dir}`.\n\n"
+            f"Akses ditolak untuk user `{os.environ.get('USER', 'unknown')}`.\n\n"
+            f"Jalankan di RPi:\n"
+            f"```\nsudo chown -R $(whoami):$(whoami) {repos_dir.parent}\n```"
+        )
 
     name = _extract_repo_name(url)
     target_path = repos_dir / name
