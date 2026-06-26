@@ -1,0 +1,202 @@
+"""GitHook: clone, polling, dan auto-detect repo di repos/."""
+
+import asyncio
+import logging
+import re
+from pathlib import Path
+
+from scanner import scan_project
+
+logger = logging.getLogger(__name__)
+
+
+async def _run_git(repo_path: Path, *args: str, timeout: int = 60) -> tuple[int, str, str]:
+    """Jalankan perintah git di repo_path, balikkan (returncode, stdout, stderr)."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git", *args,
+            cwd=str(repo_path),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        return proc.returncode or 0, stdout.decode().strip(), stderr.decode().strip()
+    except asyncio.TimeoutError:
+        logger.warning("Timeout git %s di %s", args[0], repo_path.name)
+        return -1, "", "timeout"
+    except FileNotFoundError:
+        return -1, "", "git tidak ditemukan"
+    except Exception as e:
+        return -1, "", str(e)
+
+
+def _extract_repo_name(url: str) -> str:
+    """Ekstrak nama repo dari URL git (GitHub/GitLab/dll)."""
+    name = url.rstrip("/").split("/")[-1]
+    if name.endswith(".git"):
+        name = name[:-4]
+    return name
+
+
+async def clone_repo(url: str, config: dict) -> str:
+    """
+    Clone repo dari URL ke repos/, setup bot branch, lalu scan otomatis.
+
+    Mengembalikan pesan hasil untuk dikirim ke Telegram.
+    """
+    repos_dir = Path(config["paths"]["repos_dir"]).expanduser()
+    repos_dir.mkdir(parents=True, exist_ok=True)
+
+    name = _extract_repo_name(url)
+    target_path = repos_dir / name
+
+    if target_path.exists():
+        return f"⚠️  **{name}** sudah ada di repos/. Gunakan /scan untuk memindai ulang."
+
+    logger.info("Clone %s → %s", url, target_path)
+    rc, _, err = await _run_git(repos_dir, "clone", "--filter=blob:none", url, name, timeout=300)
+    if rc != 0:
+        return f"❌ Gagal clone **{name}**:\n```\n{err[-400:]}\n```"
+
+    target = config["git"]["target_branch"]
+    bot = config["git"]["bot_branch"]
+
+    await _run_git(target_path, "fetch", "origin", timeout=60)
+
+    rc, _, err = await _run_git(target_path, "checkout", "-b", bot, f"origin/{target}", timeout=30)
+    if rc != 0:
+        logger.info("Branch %s tidak ada di %s, buat bot branch dari HEAD", target, name)
+        rc, _, err = await _run_git(target_path, "checkout", "-b", bot, timeout=30)
+        if rc != 0:
+            return f"⚠️  Clone berhasil tapi gagal membuat branch `{bot}`:\n```\n{err}\n```"
+
+    knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / name
+    scan_result = await asyncio.to_thread(scan_project, name, target_path, knowledge_dir, config)
+
+    return (
+        f"✅ **{name}** — clone berhasil.\n"
+        f"🔀 Branch `{bot}` siap.\n"
+        f"📝 {scan_result}"
+    )
+
+
+async def _check_repo(repo_path: Path, config: dict) -> str | None:
+    """Periksa satu repo. Return pesan jika ada perubahan, None jika tidak."""
+
+    target = config["git"]["target_branch"]
+    bot = config["git"]["bot_branch"]
+
+    rc, _, err = await _run_git(repo_path, "fetch", "origin")
+    if rc != 0:
+        return f"❌ {repo_path.name}: gagal fetch — {err}"
+
+    rc, _, err = await _run_git(repo_path, "checkout", bot)
+    if rc != 0:
+        logger.info("Branch %s belum ada di %s, mencoba membuat dari origin/%s", bot, repo_path.name, target)
+        rc2, _, err2 = await _run_git(repo_path, "checkout", "-b", bot, f"origin/{target}")
+        if rc2 != 0:
+            return f"❌ {repo_path.name}: gagal checkout {bot} — {err2}"
+        return f"🆕 {repo_path.name}: branch `{bot}` dibuat dari `{target}`"
+
+    rc, _, _ = await _run_git(repo_path, "merge-base", "--is-ancestor", bot, f"origin/{target}")
+    if rc != 0:
+        return None
+
+    logger.info("Perubahan terdeteksi di %s — %s lebih mutakhir dari %s", repo_path.name, target, bot)
+
+    rc, _, err = await _run_git(repo_path, "merge", f"origin/{target}", timeout=120)
+    if rc != 0:
+        return f"❌ {repo_path.name}: gagal merge — {err}"
+
+    knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / repo_path.name
+    scan_result = await asyncio.to_thread(scan_project, repo_path.name, repo_path, knowledge_dir, config)
+
+    return (
+        f"🔄 **{repo_path.name}**: branch `{target}` memiliki commit baru → merged ke `{bot}`.\n"
+        f"📝 Knowledge: {scan_result}"
+    )
+
+
+async def _setup_new_repo(repo_path: Path, config: dict) -> str | None:
+    """Setup repo yang baru muncul: buat bot branch + scan awal. Return pesan hasil."""
+    name = repo_path.name
+    target = config["git"]["target_branch"]
+    bot = config["git"]["bot_branch"]
+
+    await _run_git(repo_path, "fetch", "origin", timeout=60)
+
+    rc, _, _ = await _run_git(repo_path, "rev-parse", "--verify", bot, timeout=10)
+    if rc == 0:
+        return None
+
+    rc, _, err = await _run_git(repo_path, "checkout", "-b", bot, f"origin/{target}", timeout=30)
+    if rc != 0:
+        rc, _, err = await _run_git(repo_path, "checkout", "-b", bot, timeout=30)
+        if rc != 0:
+            return f"❌ {name}: gagal membuat branch `{bot}` — {err}"
+
+    logger.info("Repo baru terdeteksi: %s — dibuat branch %s", name, bot)
+
+    knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / name
+    scan_result = await asyncio.to_thread(scan_project, name, repo_path, knowledge_dir, config)
+
+    return (
+        f"🆕 **{name}** — repo baru terdeteksi.\n"
+        f"🔀 Branch `{bot}` dibuat dari `{target}`.\n"
+        f"📝 Knowledge: {scan_result}"
+    )
+
+
+async def check_all_repos(config: dict) -> list[str]:
+    """Periksa semua repo: setup repo baru, polling perubahan, trigger scan."""
+    repos_dir = Path(config["paths"]["repos_dir"]).expanduser()
+    if not repos_dir.exists():
+        return []
+
+    results: list[str] = []
+
+    for entry in sorted(repos_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        if not (entry / ".git").exists():
+            continue
+
+        try:
+            new_msg = await _setup_new_repo(entry, config)
+            if new_msg:
+                results.append(new_msg)
+                continue
+
+            msg = await _check_repo(entry, config)
+            if msg:
+                results.append(msg)
+        except Exception as e:
+            logger.error("Gagal periksa repo %s: %s", entry.name, e)
+            results.append(f"❌ {entry.name}: error — {e}")
+
+    return results
+
+
+def extract_url_from_message(text: str) -> str | None:
+    """Ekstrak URL git dari pesan Telegram. Return URL atau None."""
+    url_match = re.search(r"(https?://[^\s]+)", text)
+    if not url_match:
+        return None
+
+    url = url_match.group(1).rstrip(".")
+    if any(host in url for host in ["github.com", "gitlab.com", "bitbucket.org"]):
+        return url
+
+    if url.endswith(".git"):
+        return url
+
+    return None
+
+
+def is_clone_request(text: str) -> bool:
+    """Deteksi apakah pesan adalah permintaan clone repo."""
+    lower = text.lower().strip()
+    if lower.startswith("/clone"):
+        return True
+    keywords = ["clone repo", "clone dari", "clone proyek", "clone project", "kloning repo"]
+    return any(kw in lower for kw in keywords) and extract_url_from_message(text) is not None

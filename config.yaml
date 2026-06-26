@@ -1,0 +1,88 @@
+# =============================================================================
+# Konfigurasi Personal Assistant
+# =============================================================================
+
+paths:
+  base_dir: "~/assistant"
+  repos_dir: "~/assistant/repos"
+  knowledge_dir: "~/assistant/knowledge"
+  plans_dir: "~/assistant/plans"
+  logs_dir: "~/assistant/logs"
+
+bot:
+  polling_timeout: 30
+
+scanner:
+  # Direktori yang di-skip (dependensi, build, cache)
+  skip_dirs:
+    - "node_modules"
+    - "vendor"
+    - ".git"
+    - "dist"
+    - "build"
+    - ".venv"
+    - "__pycache__"
+    - ".next"
+    - "target"
+    - "storage/framework"
+    - "public/build"
+    - ".cache"
+    - "coverage"
+    - "tmp"
+    - "temp"
+    - "bower_components"
+    - ".pytest_cache"
+    - ".mypy_cache"
+    - ".ruff_cache"
+  # Ekstensi file yang dianggap source code
+  include_extensions:
+    - ".py"
+    - ".js"
+    - ".ts"
+    - ".jsx"
+    - ".tsx"
+    - ".php"
+    - ".blade.php"
+    - ".go"
+    - ".rs"
+    - ".java"
+    - ".kt"
+    - ".swift"
+    - ".rb"
+    - ".yaml"
+    - ".yml"
+    - ".toml"
+    - ".css"
+    - ".scss"
+    - ".html"
+    - ".twig"
+    - ".sql"
+    - ".graphql"
+  # Nama file yang selalu disertakan (meski ekstensi tidak match)
+  always_include:
+    - "Dockerfile"
+    - "Makefile"
+    - "docker-compose.yml"
+    - ".env.example"
+    - "Cargo.toml"
+    - "go.mod"
+    - "Gemfile"
+    - "pyproject.toml"
+
+git:
+  poll_interval_minutes: 5
+  target_branch: "development"
+  bot_branch: "bot-assistant"
+
+llm:
+  model: "opencode-go/deepseek-v4-pro"
+  timeout_seconds: 900
+  cost_limit: 8.0
+
+stt:
+  enabled: true
+  engine: "faster-whisper"
+  model_size: "tiny"
+  language: "id"
+  # ffmpeg path (opsional, akan coba cari otomatis)
+  ffmpeg_path: null
