@@ -5,10 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=pi
-WorkingDirectory=/home/pi/assistant
-Environment="PATH=/home/pi/assistant/.venv/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStart=/home/pi/assistant/.venv/bin/python /home/pi/assistant/main.py
+User=raspberry_techno
+WorkingDirectory=/home/raspberry_techno/assistant
+Environment="PATH=/home/raspberry_techno/assistant/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=/home/raspberry_techno/assistant/.venv/bin/python /home/raspberry_techno/assistant/main.py
 Restart=always
 RestartSec=10
 

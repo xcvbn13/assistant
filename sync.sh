@@ -12,7 +12,7 @@
 set -euo pipefail
 
 # ─── Konfigurasi ──────────────────────────────────────────────────────────────
-RPI_USER="pi"                           # Username SSH di Raspberry Pi
+RPI_USER="raspberry_techno"              # Username SSH di Raspberry Pi
 RPI_TAILSCALE_IP="100.x.x.x"            # GANTI dengan Tailscale IP RPi kamu
 RPI_ASSISTANT_DIR="/home/${RPI_USER}/assistant"
 LOCAL_ASSISTANT_DIR="${HOME}/assistant-sync"
