@@ -111,7 +111,26 @@ chmod 600 ~/assistant/.env
 
 ---
 
-## Langkah 7 — Clone Proyek yang Mau Di-scan
+## Langkah 7 — Setup SSH Key untuk Git (Repositori Privat)
+
+Jika proyek yang mau di-clone bersifat privat, RPi butuh akses SSH:
+
+```bash
+# Generate SSH key (kalau belum punya)
+ssh-keygen -t ed25519 -C "raspberry_techno@rpi" -f ~/.ssh/id_ed25519 -N ""
+
+# Tampilkan public key — copy ke GitHub/GitLab (Settings → Deploy Keys)
+cat ~/.ssh/id_ed25519.pub
+
+# Tambah ke GitHub: https://github.com/<org>/<repo>/settings/keys/new
+# Tambah ke GitLab: https://gitlab.com/<org>/<repo>/-/settings/repository
+```
+
+> `install.sh` sudah otomatis menambahkan SSH host key GitHub & GitLab.
+
+---
+
+## Langkah 8 — Clone Proyek yang Mau Di-scan
 
 Clone proyek development kamu ke folder `repos/`. Pastikan menggunakan branch `development`:
 
@@ -129,7 +148,7 @@ Alternatif: nanti bisa clone lewat Telegram bot (`/clone <url>`).
 
 ---
 
-## Langkah 8 — (Opsional) Setup Voice Transcription
+## Langkah 9 — (Opsional) Setup Voice Transcription
 
 ```bash
 .venv/bin/pip install faster-whisper
@@ -139,7 +158,7 @@ Alternatif: nanti bisa clone lewat Telegram bot (`/clone <url>`).
 
 ---
 
-## Langkah 9 — Uji Coba Manual
+## Langkah 10 — Uji Coba Manual
 
 ```bash
 cd ~/assistant
@@ -161,7 +180,7 @@ Coba kirim `/start` dari Telegram. Kalau bot merespons → sukses.
 
 ---
 
-## Langkah 10 — Install Systemd Service (24/7)
+## Langkah 11 — Install Systemd Service (24/7)
 
 ```bash
 # Copy service file
@@ -191,7 +210,7 @@ journalctl -u assistant -n 50        # 50 baris terakhir
 
 ---
 
-## Langkah 11 — Setup Sinkronisasi Plans ke Laptop
+## Langkah 12 — Setup Sinkronisasi Plans ke Laptop
 
 Di **laptop** kamu:
 
@@ -229,7 +248,7 @@ Atau auto-sync realtime (setiap 30 detik):
 
 ---
 
-## Langkah 12 — Verifikasi End-to-End
+## Langkah 13 — Verifikasi End-to-End
 
 | Tes | Cara | Hasil yang Diharapkan |
 |-----|------|----------------------|

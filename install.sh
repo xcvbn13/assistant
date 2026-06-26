@@ -103,6 +103,17 @@ else
     success "Semua system dependencies sudah tersedia"
 fi
 
+# Pre-populasi SSH host keys — mencegah "Host key verification failed" saat git clone
+info "Pre-populasi SSH host keys untuk GitHub & GitLab..."
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+for host in github.com gitlab.com; do
+    if ssh-keyscan -H "$host" >> ~/.ssh/known_hosts 2>/dev/null; then
+        success "Host key $host ditambahkan"
+    else
+        warning "Gagal menambahkan host key $host (mungkin tidak ada internet?)"
+    fi
+done
+
 # ─── 3. Install opencode ──────────────────────────────────────────────────────
 section "3/8 — Install opencode CLI"
 

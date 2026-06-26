@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from scanner import scan_project
 
 logger = logging.getLogger(__name__)
 
+
+GIT_ENV = {"GIT_SSH_COMMAND": "ssh -o StrictHostKeyChecking=accept-new"}
 
 async def _run_git(repo_path: Path, *args: str, timeout: int = 60) -> tuple[int, str, str]:
     """Jalankan perintah git di repo_path, balikkan (returncode, stdout, stderr)."""
@@ -18,6 +21,7 @@ async def _run_git(repo_path: Path, *args: str, timeout: int = 60) -> tuple[int,
             cwd=str(repo_path),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, **GIT_ENV},
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         return proc.returncode or 0, stdout.decode().strip(), stderr.decode().strip()
