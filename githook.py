@@ -73,6 +73,27 @@ def _extract_repo_name(url: str) -> str:
     return name
 
 
+def extract_branch_from_message(text: str) -> str | None:
+    """Ekstrak nama branch dari pesan clone. Cari argumen setelah URL atau keyword 'branch'."""
+    url = extract_url_from_message(text)
+    if not url:
+        return None
+
+    remaining = text.replace(url, "", 1).strip()
+
+    branch = re.search(r'(?:--branch|-b|branch)\s+(\S+)', remaining, re.IGNORECASE)
+    if branch:
+        return branch.group(1)
+
+    SKIP_WORDS = {"clone", "repo", "dari", "untuk", "link", "project", "proyek", "di", "dengan", "ke"}
+
+    words = [w for w in remaining.split()]
+    candidates = [w.strip(".,;:!?\"'") for w in words
+                  if not w.startswith("http")
+                  and w.strip(".,;:!?\"'").lower() not in SKIP_WORDS]
+    return candidates[0] if candidates else None
+
+
 async def _ensure_ssh_key() -> str | None:
     """Generate SSH key jika belum ada. Balikkan isi public key atau None."""
     key_path = Path.home() / ".ssh" / "id_ed25519"
@@ -103,11 +124,16 @@ async def _ensure_ssh_key() -> str | None:
     return None
 
 
-async def clone_repo(url: str, config: dict) -> str:
+async def clone_repo(url: str, config: dict, target_branch: str | None = None) -> str:
     """
     Clone repo dari URL ke repos/, setup bot branch, lalu scan otomatis.
 
-    Mengembalikan pesan hasil untuk kirim ke Telegram.
+    Args:
+        url: URL git repo
+        config: config global
+        target_branch: branch yang akan di-track (default: config.git.target_branch)
+
+    Returns: pesan hasil untuk kirim ke Telegram.
     """
     repos_dir = Path(config["paths"]["repos_dir"]).expanduser()
     repos_dir.mkdir(parents=True, exist_ok=True)
@@ -150,7 +176,7 @@ async def clone_repo(url: str, config: dict) -> str:
             return "\n".join(parts)
         return f"❌ Gagal clone **{name}**:\n```\n{err[-400:]}\n```"
 
-    target = config["git"]["target_branch"]
+    target = target_branch or config["git"]["target_branch"]
     bot = config["git"]["bot_branch"]
 
     await _run_git(target_path, "fetch", "origin", timeout=60)
@@ -167,7 +193,7 @@ async def clone_repo(url: str, config: dict) -> str:
 
     return (
         f"✅ **{name}** — clone berhasil.\n"
-        f"🔀 Branch `{bot}` siap.\n"
+        f"🔀 Tracking `{target}` → `{bot}`\n"
         f"📝 {scan_result}"
     )
 

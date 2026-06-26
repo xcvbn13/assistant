@@ -12,7 +12,13 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 from config_loader import load_config
-from githook import check_all_repos, clone_repo, extract_url_from_message, is_clone_request
+from githook import (
+    check_all_repos,
+    clone_repo,
+    extract_branch_from_message,
+    extract_url_from_message,
+    is_clone_request,
+)
 from scanner import scan_all_projects
 from thinker import think
 
@@ -88,7 +94,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Kirim tugas pemrograman sebagai teks atau voice note.\n"
         "Aku akan menganalisis dan membuat rencana implementasi.\n\n"
         "Perintah:\n"
-        "/clone `<url>` — Clone repo dari GitHub/GitLab\n"
+        "/clone `<url>` [branch] — Clone repo (opsional: branch tujuan)\n"
         "/scan — Pindai ulang semua proyek\n"
         "/status — Status repositori\n"
         "/help — Bantuan"
@@ -100,12 +106,13 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "**Cara menggunakan:**\n\n"
         "1. Clone proyek via Telegram:\n"
         "   `/clone https://github.com/user/repo`\n"
-        "   atau kirim \"clone repo dari link ...\"\n"
+        "   `/clone https://github.com/user/repo main`\n"
+        "   atau kirim \"clone repo dari link ... main\"\n"
         "2. Kirim pesan teks atau voice note berisi tugas\n"
         "3. Bot akan menganalisis dan membuat rencana\n"
         "4. Rencana dikirim sebagai teks + file markdown\n\n"
         "**Perintah:**\n"
-        "/clone `<url>` — Clone repo\n"
+        "/clone `<url>` [branch] — Clone repo\n"
         "/scan — Pindai ulang semua proyek\n"
         "/status — Status repositori\n\n"
         "**Sinkronisasi ke laptop:**\n"
@@ -136,10 +143,13 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(text)
 
 
-async def handle_clone(update: Update, context: ContextTypes.DEFAULT_TYPE, url: str):
-    status_msg = await update.message.reply_text(f"📦 Meng-clone...\n`{url}`")
+async def handle_clone(update: Update, context: ContextTypes.DEFAULT_TYPE, url: str, target_branch: str | None = None):
+    msg = url
+    if target_branch:
+        msg += f"\nbranch: `{target_branch}`"
+    status_msg = await update.message.reply_text(f"📦 Meng-clone...\n`{msg}`")
     try:
-        result = await clone_repo(url, CONFIG)
+        result = await clone_repo(url, CONFIG, target_branch)
     except Exception as e:
         log_error("clone", e)
         result = f"❌ Gagal clone:\n```\n{e}\n```"
@@ -153,14 +163,27 @@ async def handle_clone(update: Update, context: ContextTypes.DEFAULT_TYPE, url: 
 async def cmd_clone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text(
-            "Penggunaan: `/clone <url>`\n"
-            "Contoh: `/clone https://github.com/user/repo.git`\n\n"
-            "Atau kirim pesan biasa seperti:\n"
-            "\"clone repo dari link https://github.com/user/repo\""
+            "Penggunaan: `/clone <url> [branch]`\n"
+            "Contoh:\n"
+            "  `/clone https://github.com/user/repo.git`\n"
+            "  `/clone git@github.com:user/repo.git main`\n"
+            "  `/clone https://github.com/user/repo.git --branch develop`\n\n"
+            "Atau kirim pesan biasa:\n"
+            "\"clone repo dari link https://github.com/user/repo main\""
         )
         return
     url = context.args[0]
-    await handle_clone(update, context, url)
+    branch = None
+    if "--branch" in context.args or "-b" in context.args:
+        try:
+            idx = context.args.index("--branch") if "--branch" in context.args else context.args.index("-b")
+            branch = context.args[idx + 1]
+        except (ValueError, IndexError):
+            pass
+    elif len(context.args) >= 2:
+        branch = context.args[1]
+
+    await handle_clone(update, context, url, branch)
 
 
 async def process_and_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, task: str):
@@ -205,7 +228,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_clone_request(text):
         url = extract_url_from_message(text)
         if url:
-            await handle_clone(update, context, url)
+            branch = extract_branch_from_message(text)
+            await handle_clone(update, context, url, branch)
             return
 
     await process_and_reply(update, context, text)
