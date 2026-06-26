@@ -11,17 +11,23 @@ from scanner import scan_project
 logger = logging.getLogger(__name__)
 
 
-GIT_ENV = {"GIT_SSH_COMMAND": "ssh -o StrictHostKeyChecking=accept-new"}
+async def _ssh_cmd() -> str:
+    """Bangun GIT_SSH_COMMAND dengan identity file eksplisit."""
+    identity = Path.home() / ".ssh" / "id_ed25519"
+    return f"ssh -i {identity} -o StrictHostKeyChecking=accept-new"
+
 
 async def _run_git(repo_path: Path, *args: str, timeout: int = 60) -> tuple[int, str, str]:
     """Jalankan perintah git di repo_path, balikkan (returncode, stdout, stderr)."""
+    git_ssh = await _ssh_cmd()
+    env = {**os.environ, "GIT_SSH_COMMAND": git_ssh}
     try:
         proc = await asyncio.create_subprocess_exec(
             "git", *args,
             cwd=str(repo_path),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, **GIT_ENV},
+            env=env,
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         return proc.returncode or 0, stdout.decode().strip(), stderr.decode().strip()
@@ -32,6 +38,26 @@ async def _run_git(repo_path: Path, *args: str, timeout: int = 60) -> tuple[int,
         return -1, "", "git tidak ditemukan"
     except Exception as e:
         return -1, "", str(e)
+
+
+async def _test_ssh(host: str) -> str:
+    """Coba koneksi SSH ke host, balikkan debug output (stdout+stderr)."""
+    identity = Path.home() / ".ssh" / "id_ed25519"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ssh", "-vT", "-i", str(identity),
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "BatchMode=yes",
+            f"git@{host}",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        return out.decode("utf-8", errors="replace").strip()
+    except asyncio.TimeoutError:
+        return "timeout"
+    except Exception as e:
+        return str(e)
 
 
 def _is_ssh_url(url: str) -> bool:
@@ -92,6 +118,8 @@ async def clone_repo(url: str, config: dict) -> str:
     if target_path.exists():
         return f"⚠️  **{name}** sudah ada di repos/. Gunakan /scan untuk memindai ulang."
 
+    host = url.split("@")[-1].split(":")[0] if _is_ssh_url(url) else None
+
     if _is_ssh_url(url):
         pubkey = await _ensure_ssh_key()
         if pubkey:
@@ -102,17 +130,24 @@ async def clone_repo(url: str, config: dict) -> str:
     if rc != 0:
         if "Permission denied" in err or "could not read" in err.lower() or "Host key verification" in err:
             pubkey = await _ensure_ssh_key()
-            if pubkey:
-                return (
-                    f"❌ Gagal clone **{name}** — RPi tidak punya akses ke repositori.\n\n"
-                    f"```\n{err[:300]}\n```\n\n"
-                    f"**Kemungkinan solusi:**\n"
-                    f"1. SSH key berikut belum didaftarkan ke GitHub/GitLab:\n"
-                    f"   ```\n{pubkey}\n```\n"
-                    f"2. Tambahkan key di repositori → Settings → Deploy Keys\n"
-                    f"3. Atau gunakan mode HTTPS untuk repo publik\n"
-                    f"4. Setelah key terdaftar, ulangi: `/clone {url}`"
-                )
+            parts = [
+                f"❌ Gagal clone **{name}** — RPi tidak punya akses ke repositori.\n",
+                f"```\n{err[:300]}\n```\n",
+                f"**Cek SSH key terdaftar:**\n",
+                f"```\n{pubkey}\n```\n",
+            ]
+            if host:
+                debug_out = await _test_ssh(host)
+                parts.append("**Debug SSH:**\n")
+                parts.append(f"```\n{debug_out[:400]}\n```\n")
+            parts.append(
+                "**Kemungkinan:**\n"
+                "1. Key di atas belum terdaftar di GitHub/GitLab\n"
+                "2. Key didaftarkan ke repo yang salah\n"
+                "3. Key tidak punya izin read\n\n"
+                f"Setelah dicek, ulangi: `/clone {url}`"
+            )
+            return "\n".join(parts)
         return f"❌ Gagal clone **{name}**:\n```\n{err[-400:]}\n```"
 
     target = config["git"]["target_branch"]
