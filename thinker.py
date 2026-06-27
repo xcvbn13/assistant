@@ -2,10 +2,13 @@
 
 import json
 import re
+import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+
+_OPENCODE = shutil.which("opencode") or "opencode"
 
 PROMPT_TEMPLATE = """Anda adalah asisten pemrograman pribadi yang sangat ahli.
 Tugas Anda adalah menganalisis permintaan pengguna dan membuat rencana implementasi yang detail dan siap eksekusi.
@@ -153,7 +156,7 @@ def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
     try:
         result = subprocess.run(
             [
-                "opencode",
+                _OPENCODE,
                 "run",
                 "-m",
                 config["llm"]["model"],

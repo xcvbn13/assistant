@@ -3,10 +3,13 @@
 import json
 import logging
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+_OPENCODE = shutil.which("opencode") or "opencode"
 
 SKIP_DIRS = {
     "node_modules",
@@ -124,7 +127,7 @@ def get_total_cost() -> float | None:
     """Ambil total biaya dari `opencode stats`. Kembalikan float USD, atau None jika gagal."""
     try:
         result = subprocess.run(
-            ["opencode", "stats"],
+            [_OPENCODE, "stats"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -258,7 +261,7 @@ def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, con
     try:
         result = subprocess.run(
             [
-                "opencode",
+                _OPENCODE,
                 "run",
                 "-m",
                 config["llm"]["model"],

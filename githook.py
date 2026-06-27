@@ -189,12 +189,14 @@ async def clone_repo(url: str, config: dict, target_branch: str | None = None) -
 
     await _run_git(target_path, "fetch", "origin", timeout=60)
 
-    rc, _, err = await _run_git(target_path, "checkout", "-b", bot, f"origin/{target}", timeout=30)
+    rc, _, _ = await _run_git(target_path, "checkout", bot, timeout=30)
     if rc != 0:
-        logger.info("Branch %s tidak ada di %s, buat bot branch dari HEAD", target, name)
-        rc, _, err = await _run_git(target_path, "checkout", "-b", bot, timeout=30)
+        logger.info("Branch %s belum ada di %s, membuat dari origin/%s", bot, name, target)
+        rc, _, err = await _run_git(target_path, "checkout", "-B", bot, f"origin/{target}", timeout=30)
         if rc != 0:
-            return f"⚠️  Clone berhasil tapi gagal membuat branch `{bot}`:\n```\n{err}\n```"
+            rc, _, err = await _run_git(target_path, "checkout", "-b", bot, timeout=30)
+            if rc != 0:
+                return f"⚠️  Clone berhasil tapi gagal membuat branch `{bot}`:\n```\n{err}\n```"
 
     knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / name
     scan_result = await asyncio.to_thread(scan_project, name, target_path, knowledge_dir, config)
