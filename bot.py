@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import re
+import shutil
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -19,8 +21,14 @@ from githook import (
     extract_url_from_message,
     is_clone_request,
 )
-from scanner import scan_all_projects
+from scanner import scan_all_projects, scan_project, get_total_cost
 from thinker import think
+
+_OPENCODE = (
+    shutil.which("opencode")
+    or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
+    or "opencode"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +39,8 @@ TOKEN = CONFIG["bot"]["token"]
 LOGS_DIR = Path(CONFIG["paths"]["logs_dir"]).expanduser()
 MESSAGES_LOG = LOGS_DIR / "messages"
 ERRORS_LOG = LOGS_DIR / "errors"
+PROMPT_STATE_FILE = LOGS_DIR / ".prompt_state.json"
+STARTUP_FILE = LOGS_DIR / ".startup.json"
 
 
 class OwnerFilter(filters.UpdateFilter):
@@ -43,6 +53,97 @@ class OwnerFilter(filters.UpdateFilter):
 
 
 owner_filter = OwnerFilter()
+
+
+def is_prompt_enabled() -> bool:
+    try:
+        if PROMPT_STATE_FILE.exists():
+            return json.loads(PROMPT_STATE_FILE.read_text()).get("enabled", True)
+        return True
+    except Exception:
+        return True
+
+
+def set_prompt_state(enabled: bool):
+    PROMPT_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PROMPT_STATE_FILE.write_text(json.dumps({"enabled": enabled}))
+
+
+def get_uptime() -> str:
+    try:
+        state = json.loads(STARTUP_FILE.read_text())
+        started = datetime.fromisoformat(state["started_at"])
+        delta = datetime.now(timezone.utc).astimezone() - started
+        h, rem = divmod(int(delta.total_seconds()), 3600)
+        m = rem // 60
+        return f"{h}j {m}m"
+    except Exception:
+        return "?"
+
+
+def build_bot_stats() -> str:
+    limit = CONFIG["llm"]["cost_limit"]
+    current = get_total_cost()
+
+    budget_file = LOGS_DIR / ".budget_state.json"
+    try:
+        bstate = json.loads(budget_file.read_text()) if budget_file.exists() else {}
+    except Exception:
+        bstate = {}
+    start_cost = bstate.get("start_cost", current or 0)
+    used_today = (current - start_cost) if current else 0
+
+    repos_dir = Path(CONFIG["paths"]["repos_dir"]).expanduser()
+    knowledge_dir = Path(CONFIG["paths"]["knowledge_dir"]).expanduser()
+    projects = []
+    if repos_dir.exists():
+        for entry in sorted(repos_dir.iterdir()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            if not (entry / ".git").exists():
+                continue
+            proj_kd = knowledge_dir / entry.name
+            md_files = sorted(proj_kd.glob("*.md")) if proj_kd.exists() else []
+            scan_state = {}
+            sfile = proj_kd / ".scan_state.json"
+            if sfile.exists():
+                try:
+                    scan_state = json.loads(sfile.read_text())
+                except Exception:
+                    pass
+            scan_commit = scan_state.get("commit", "—")[:8]
+            projects.append((entry.name, len(md_files), scan_commit))
+
+    prompt_status = "🟢 AKTIF" if is_prompt_enabled() else "🔴 NONAKTIF"
+    uptime = get_uptime()
+
+    lines = [
+        "📊 **BOT STATISTICS**",
+        "",
+        "🤖 **Status**",
+        f"• Prompt   : {prompt_status}",
+        f"• Uptime   : {uptime}",
+        f"• Poll     : setiap {CONFIG['git']['poll_interval_minutes']} menit",
+        f"• Model    : `{CONFIG['llm']['model']}`",
+        f"• STT      : {CONFIG['stt']['engine']} ({CONFIG['stt']['model_size']})",
+        "",
+        "💰 **Budget Hari Ini**",
+        f"• Terpakai : ${used_today:.2f}",
+        f"• Limit    : ${limit:.2f}",
+        f"• Sisa     : ${limit - used_today:.2f}",
+    ]
+    if current:
+        lines.append(f"• Total    : ${current:.2f}")
+
+    lines.append("")
+    lines.append("📁 **Proyek**")
+    if projects:
+        for name, md_count, commit in projects:
+            lines.append(f"• `{name}` — {md_count} file knowledge │ commit: `{commit}`")
+    else:
+        lines.append("• _Belum ada proyek_")
+
+    return "\n".join(lines)
 
 
 def log_message(update: Update, task: str | None = None, response: str | None = None, plan_path: str | None = None):
@@ -95,8 +196,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Aku akan menganalisis dan membuat rencana implementasi.\n\n"
         "Perintah:\n"
         "/clone `<url>` [branch] — Clone repo (opsional: branch tujuan)\n"
-        "/scan — Pindai ulang semua proyek\n"
+        "/scan [nama] — Pindai proyek (semua atau spesifik)\n"
+        "/whats_new — Cek perubahan terbaru di repo\n"
+        "/models — Daftar model AI yang tersedia\n"
+        "/model [nama] — Ganti model AI\n"
         "/status — Status repositori\n"
+        "/bot_stats — Statistik & budget bot\n"
+        "/prompt_on — Aktifkan proses teks/voice\n"
+        "/prompt_off — Nonaktifkan proses teks/voice\n"
         "/help — Bantuan"
     )
 
@@ -113,14 +220,37 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "4. Rencana dikirim sebagai teks + file markdown\n\n"
         "**Perintah:**\n"
         "/clone `<url>` [branch] — Clone repo\n"
-        "/scan — Pindai ulang semua proyek\n"
-        "/status — Status repositori\n\n"
+        "/scan [nama] — Pindai proyek (semua atau spesifik)\n"
+        "/whats_new — Cek perubahan terbaru di repo\n"
+        "/models — Daftar model AI\n"
+        "/model [nama] — Ganti model AI\n"
+        "/status — Status repositori\n"
+        "/bot_stats — Statistik & budget bot\n"
+        "/prompt_on — Aktifkan proses teks/voice\n"
+        "/prompt_off — Nonaktifkan proses teks/voice\n\n"
         "**Sinkronisasi ke laptop:**\n"
         "Jalankan `./sync.sh` untuk rsync plans/ ke laptop via Tailscale"
     )
 
 
 async def cmd_scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    repos_dir = Path(CONFIG["paths"]["repos_dir"]).expanduser()
+    knowledge_dir = Path(CONFIG["paths"]["knowledge_dir"]).expanduser()
+
+    if context.args:
+        name = context.args[0]
+        project_path = repos_dir / name
+        if not project_path.is_dir():
+            await update.message.reply_text(f"❌ Proyek `{name}` tidak ditemukan di `{repos_dir}`")
+            return
+        msg = await update.message.reply_text(f"🔍 Memindai **{name}**...")
+        result = await asyncio.to_thread(scan_project, name, project_path, knowledge_dir / name, CONFIG)
+        try:
+            await msg.edit_text(result)
+        except Exception:
+            await update.message.reply_text(result)
+        return
+
     msg = await update.message.reply_text("🔍 Memindai semua proyek...")
     results = await asyncio.to_thread(scan_all_projects, CONFIG)
     text = "**Hasil Pemindaian:**\n\n" + "\n".join(results)
@@ -232,6 +362,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await handle_clone(update, context, url, branch)
             return
 
+    if not is_prompt_enabled():
+        await update.message.reply_text(build_bot_stats())
+        return
+
     await process_and_reply(update, context, text)
 
 
@@ -327,6 +461,10 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await status_msg.edit_text(f"✅ Terdeteksi: _{text[:200]}{'...' if len(text) > 200 else ''}_")
 
+    if not is_prompt_enabled():
+        await update.message.reply_text(build_bot_stats())
+        return
+
     await process_and_reply(update, context, text)
 
 
@@ -335,21 +473,110 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     log_error("global_handler", context.error)
 
 
+async def cmd_prompt_on(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    set_prompt_state(True)
+    await update.message.reply_text("🟢 **Prompt diaktifkan.**\nBot akan memproses pesan teks dan voice note.")
+
+
+async def cmd_prompt_off(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    set_prompt_state(False)
+    stats = build_bot_stats()
+    await update.message.reply_text("🔴 **Prompt dinonaktifkan.**\n\n" + stats)
+
+
+async def cmd_bot_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    stats = build_bot_stats()
+    await update.message.reply_text(stats)
+
+
+async def cmd_whats_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = await update.message.reply_text("📡 Memeriksa perubahan...")
+    results = await check_all_repos(CONFIG)
+    if results:
+        text = "📡 **Yang Baru:**\n\n" + "\n\n".join(results)
+    else:
+        text = "✅ Tidak ada perubahan di semua repositori."
+    try:
+        await msg.edit_text(text)
+    except Exception:
+        await update.message.reply_text(text)
+
+
+async def cmd_models(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        result = subprocess.run(
+            [_OPENCODE, "models"], capture_output=True, text=True, timeout=10,
+        )
+        models = [m.strip() for m in result.stdout.strip().split("\n") if m.strip()]
+    except Exception:
+        await update.message.reply_text("❌ Gagal mengambil daftar model.")
+        return
+
+    if not models:
+        await update.message.reply_text("⚠️ Tidak ada model tersedia.")
+        return
+
+    current = CONFIG["llm"]["model"]
+    lines = ["**Model Tersedia:**\n"]
+    for m in models:
+        marker = " ⬅️ **aktif**" if m == current else ""
+        lines.append(f"`{m}`{marker}")
+    lines.append(f"\nGunakan `/model <nama>` untuk ganti model.")
+    await update.message.reply_text("\n".join(lines))
+
+
+async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    current = CONFIG["llm"]["model"]
+
+    if not context.args:
+        await update.message.reply_text(
+            f"🔄 Model saat ini: `{current}`\n\n"
+            f"Gunakan `/model <nama>` untuk mengganti.\n"
+            f"Lihat daftar model: `/models`"
+        )
+        return
+
+    new_model = context.args[0]
+
+    try:
+        result = subprocess.run(
+            [_OPENCODE, "models"], capture_output=True, text=True, timeout=10,
+        )
+        available = set(m.strip() for m in result.stdout.strip().split("\n") if m.strip())
+    except Exception:
+        await update.message.reply_text("❌ Gagal memvalidasi model.")
+        return
+
+    if new_model not in available:
+        await update.message.reply_text(
+            f"❌ Model `{new_model}` tidak tersedia.\n"
+            f"Gunakan `/models` untuk lihat daftar."
+        )
+        return
+
+    config_path = Path(__file__).parent / "config.yaml"
+    try:
+        content = config_path.read_text(encoding="utf-8")
+        content = re.sub(r'^(  model: ).*$', f'  model: "{new_model}"', content, flags=re.MULTILINE)
+        config_path.write_text(content, encoding="utf-8")
+    except Exception as e:
+        await update.message.reply_text(f"❌ Gagal menyimpan config: {e}")
+        return
+
+    CONFIG["llm"]["model"] = new_model
+    await update.message.reply_text(
+        f"✅ Model diubah:\n`{current}` → `{new_model}`\n\n"
+        f"Efektif untuk scan/thinker berikutnya."
+    )
+
+
 async def git_poll_job(context: ContextTypes.DEFAULT_TYPE):
-    """Job periodik: periksa perubahan git."""
+    """Job periodik: periksa perubahan git (hanya log, tidak kirim ke Telegram)."""
     try:
         results = await check_all_repos(CONFIG)
         if results:
             for line in results:
                 logger.info("Git poll: %s", line)
-            if CONFIG["bot"]["owner_id"]:
-                try:
-                    await context.bot.send_message(
-                        chat_id=CONFIG["bot"]["owner_id"],
-                        text="📡 **Git Poll:**\n\n" + "\n\n".join(results),
-                    )
-                except Exception:
-                    pass
     except Exception as e:
         log_error("git_poll", e)
 
@@ -363,6 +590,12 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("clone", cmd_clone, filters=owner_filter))
     app.add_handler(CommandHandler("scan", cmd_scan, filters=owner_filter))
     app.add_handler(CommandHandler("status", cmd_status, filters=owner_filter))
+    app.add_handler(CommandHandler("whats_new", cmd_whats_new, filters=owner_filter))
+    app.add_handler(CommandHandler("models", cmd_models, filters=owner_filter))
+    app.add_handler(CommandHandler("model", cmd_model, filters=owner_filter))
+    app.add_handler(CommandHandler("prompt_on", cmd_prompt_on, filters=owner_filter))
+    app.add_handler(CommandHandler("prompt_off", cmd_prompt_off, filters=owner_filter))
+    app.add_handler(CommandHandler("bot_stats", cmd_bot_stats, filters=owner_filter))
     app.add_handler(MessageHandler(filters.TEXT & owner_filter & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.VOICE & owner_filter, handle_voice))
     app.add_error_handler(error_handler)

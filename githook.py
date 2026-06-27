@@ -209,7 +209,7 @@ async def clone_repo(url: str, config: dict, target_branch: str | None = None) -
 
 
 async def _check_repo(repo_path: Path, config: dict) -> str | None:
-    """Periksa satu repo. Update bot branch via fast-forward, trigger scan."""
+    """Periksa satu repo. Update bot branch via fast-forward (tanpa scan)."""
     target = config["git"]["target_branch"]
     bot = config["git"]["bot_branch"]
 
@@ -223,25 +223,22 @@ async def _check_repo(repo_path: Path, config: dict) -> str | None:
 
     logger.info("Perubahan di %s — %s lebih baru dari %s", repo_path.name, target, bot)
 
+    rc, _, err = await _run_git(repo_path, "checkout", bot, timeout=30)
+    if rc != 0:
+        return f"❌ {repo_path.name}: gagal checkout `{bot}` — {err}"
+
     rc, _, err = await _run_git(
-        repo_path, "fetch", ".",
-        f"origin/{target}:refs/heads/{bot}",
+        repo_path, "merge", "--ff-only", f"origin/{target}",
         timeout=120,
     )
     if rc != 0:
         return f"❌ {repo_path.name}: gagal update `{bot}` — {err}"
 
-    knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / repo_path.name
-    scan_result = await asyncio.to_thread(scan_project, repo_path.name, repo_path, knowledge_dir, config)
-
-    return (
-        f"🔄 **{repo_path.name}**: `{target}` baru → `{bot}` diperbarui.\n"
-        f"📝 Knowledge: {scan_result}"
-    )
+    return f"🔄 **{repo_path.name}**: `{target}` baru → `{bot}` diperbarui. Gunakan /scan untuk memindai."
 
 
 async def _setup_new_repo(repo_path: Path, config: dict) -> str | None:
-    """Setup repo yang baru muncul: buat bot branch + scan awal. Return pesan hasil."""
+    """Setup repo yang baru muncul: buat bot branch (tanpa scan). Return pesan hasil."""
     name = repo_path.name
     target = config["git"]["target_branch"]
     bot = config["git"]["bot_branch"]
@@ -260,18 +257,11 @@ async def _setup_new_repo(repo_path: Path, config: dict) -> str | None:
 
     logger.info("Repo baru terdeteksi: %s — dibuat branch %s", name, bot)
 
-    knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser() / name
-    scan_result = await asyncio.to_thread(scan_project, name, repo_path, knowledge_dir, config)
-
-    return (
-        f"🆕 **{name}** — repo baru terdeteksi.\n"
-        f"🔀 Branch `{bot}` dibuat dari `{target}`.\n"
-        f"📝 Knowledge: {scan_result}"
-    )
+    return f"🆕 **{name}** — repo baru terdeteksi.\n🔀 Branch `{bot}` dibuat dari `{target}`. Gunakan /scan untuk memindai."
 
 
 async def check_all_repos(config: dict) -> list[str]:
-    """Periksa semua repo: setup repo baru, polling perubahan, trigger scan."""
+    """Periksa semua repo: setup repo baru, polling perubahan (tanpa scan)."""
     repos_dir = Path(config["paths"]["repos_dir"]).expanduser()
     if not repos_dir.exists():
         return []

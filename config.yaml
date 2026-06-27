@@ -75,9 +75,9 @@ git:
   bot_branch: "bot-assistant"
 
 llm:
-  model: "opencode-go/deepseek-v4-pro"
+  model: "opencode-go/deepseek-v4-flash"
   timeout_seconds: 900
-  cost_limit: 8.0
+  cost_limit: 5.0
 
 stt:
   enabled: true

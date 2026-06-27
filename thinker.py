@@ -4,83 +4,123 @@ import json
 import re
 import shutil
 import subprocess
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-_OPENCODE = shutil.which("opencode") or "opencode"
+logger = logging.getLogger(__name__)
 
-PROMPT_TEMPLATE = """Anda adalah asisten pemrograman pribadi yang sangat ahli.
-Tugas Anda adalah menganalisis permintaan pengguna dan membuat rencana implementasi yang detail dan siap eksekusi.
+_OPENCODE = (
+    shutil.which("opencode")
+    or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
+    or "opencode"
+)
+
+PROMPT_TEMPLATE = """Anda adalah asisten pemrograman ahli.
+Analisis permintaan pengguna dan buat rencana implementasi siap eksekusi.
 
 ## PENGETAHUAN PROYEK:
 {knowledge_context}
 
-## TUGAS DARI PENGGUNA:
+## TUGAS:
 {task}
 
 ## INSTRUKSI:
-Buat rencana implementasi lengkap dalam bahasa MARKDOWN.
-Jawab HANYA dengan teks markdown, tanpa pembuka atau penutup.
-JANGAN gunakan tools apa pun — cukup tulis teks saja.
+Buat rencana MARKDOWN (hanya teks, tanpa tools). Struktur:
 
-Format markdown HARUS mengikuti struktur berikut (jangan ubah nama section):
-
-# [Judul Rencana — deskripsi singkat tugas]
+# [Judul rencana]
 
 ## Analisis
-- Pemahaman tentang tugas yang diberikan (2-3 kalimat)
-- Dampak perubahan terhadap sistem yang ada
+- Pemahaman tugas (2-3 kalimat)
+- Dampak terhadap sistem
 
 ## Langkah Implementasi
-
-### Langkah 1: [Nama Langkah]
+### Langkah 1: [Nama]
 - **File**: `path/ke/file`
-- **Tujuan**: apa yang ingin dicapai
-- **Perubahan**: deskripsi perubahan yang dilakukan
-- **Kode**:
-```[bahasa]
-kode yang diperlukan (jika ada)
-```
+- **Tujuan**: apa yang dicapai
+- **Perubahan**: deskripsi
+  ```[bahasa]
+  kode (jika ada)
+  ```
 
-### Langkah 2: [Nama Langkah]
-(dst. untuk setiap langkah)
+(dst.)
 
 ## File Terdampak
 | File | Jenis Perubahan | Deskripsi |
 |------|----------------|-----------|
-| `path/file_a` | Ubah | deskripsi perubahan |
-| `path/file_b` | Baru | file baru dibuat |
 
 ## Catatan
-- Hal yang perlu diperhatikan
-- Potensi masalah dan mitigasinya
+- Hal penting dan potensi masalah
 
 ## ATURAN BAHASA:
-- Deskripsi dan penjelasan → **Bahasa Indonesia**
-- Nama file, class, fungsi, variabel, route, endpoint → **TULIS APA ADANYA** (jangan diterjemahkan)
-- Istilah teknis (middleware, migration, dependency injection, dll.) → boleh bahasa Inggris (sesuai kebiasaan developer)
-- Kode → tulis apa adanya
+- Deskripsi: **Bahasa Indonesia**
+- Nama file/class/function/variabel/route: **TULIS APA ADANYA**
+- Istilah teknis: boleh bahasa Inggris
 """
 
 
-def load_knowledge(config: dict) -> str:
-    """Muat semua file knowledge menjadi satu string context."""
+def _load_overview(proj_dir: Path) -> str | None:
+    overview = proj_dir / "overview.md"
+    if overview.exists():
+        return overview.read_text(encoding="utf-8")
+    return None
+
+
+def load_knowledge(config: dict, task: str = "") -> str:
     knowledge_dir = Path(config["paths"]["knowledge_dir"]).expanduser()
     if not knowledge_dir.exists():
-        return "_Belum ada knowledge proyek. Jalankan scanner terlebih dahulu._"
+        return "_Belum ada knowledge proyek._"
+
+    task_lower = task.lower()
+    task_words = set(task_lower.split())
+
+    projects: list[tuple[int, str, Path]] = []
+    for proj_dir in sorted(knowledge_dir.iterdir()):
+        if not proj_dir.is_dir() or proj_dir.name.startswith("."):
+            continue
+        overview = _load_overview(proj_dir)
+        if not overview:
+            continue
+        score = 0
+        proj_lower = proj_dir.name.lower().replace("-", " ").replace("_", " ")
+        for word in task_words:
+            if len(word) >= 3 and word in proj_lower:
+                score += 5
+        if any(w in proj_lower for w in task_lower.split()):
+            score += 3
+        ov_lower = overview.lower()
+        for word in task_words:
+            if len(word) >= 4 and word in ov_lower:
+                score += 1
+        projects.append((score, proj_dir.name, proj_dir))
+
+    projects.sort(key=lambda x: x[0], reverse=True)
 
     parts: list[str] = []
-    for md_file in sorted(knowledge_dir.rglob("*.md")):
-        try:
-            content = md_file.read_text(encoding="utf-8")
-            rel = md_file.relative_to(knowledge_dir)
-            parts.append(f"## {rel}\n\n{content}")
-        except Exception:
+    relevant_count = sum(1 for s, _, _ in projects if s > 0)
+    include_details = relevant_count <= 2
+
+    for score, proj_name, proj_dir in projects:
+        overview = _load_overview(proj_dir)
+        if not overview:
             continue
+        section = f"## Proyek: {proj_name}\n\n{overview}"
+
+        if include_details and score > 0:
+            for feature_file in sorted(proj_dir.glob("*.md")):
+                if feature_file.name == "overview.md":
+                    continue
+                try:
+                    content = feature_file.read_text(encoding="utf-8")
+                    section += f"\n\n### {feature_file.stem}\n\n{content}"
+                except Exception:
+                    continue
+
+        parts.append(section)
 
     if not parts:
-        return "_Tidak ada file knowledge ditemukan._"
+        return "_Tidak ada knowledge ditemukan._"
 
     return "\n\n---\n\n".join(parts)
 
@@ -94,7 +134,6 @@ def slugify(text: str) -> str:
 
 
 def extract_plan(stdout: str) -> str:
-    """Ekstrak teks rencana dari output NDJSON opencode run --format json."""
     lines = stdout.strip().split("\n")
     plan_parts: list[str] = []
 
@@ -107,14 +146,21 @@ def extract_plan(stdout: str) -> str:
         except json.JSONDecodeError:
             continue
 
-        if event.get("type") == "assistant":
+        etype = event.get("type", "")
+
+        if etype == "text":
+            part = event.get("part", {})
+            if part.get("type") == "text":
+                plan_parts.append(part.get("text", ""))
+
+        elif etype == "assistant":
             msg = event.get("message", {})
             content = msg.get("content", "")
             thinking = msg.get("thinking", False)
             if content and not thinking:
                 plan_parts.append(content)
 
-    return "\n".join(plan_parts).strip()
+    return "".join(plan_parts).strip()
 
 
 def extract_summary(plan: str, max_chars: int = 300) -> str:
@@ -144,13 +190,13 @@ def extract_summary(plan: str, max_chars: int = 300) -> str:
 
 
 def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
-    """
-    Proses tugas, hasilkan rencana.
+    knowledge_context = load_knowledge(config, task)
 
-    Returns:
-        (ringkasan_untuk_telegram, path_file_rencana | None)
-    """
-    knowledge_context = load_knowledge(config)
+    from scanner import check_budget
+    budget_ok, budget_msg = check_budget(config)
+    if not budget_ok:
+        return (f"⏭️  {budget_msg}", None)
+
     prompt = PROMPT_TEMPLATE.format(knowledge_context=knowledge_context, task=task)
 
     try:

@@ -2,8 +2,14 @@
 """Entry point: menjalankan Telegram bot + Git poller 24/7."""
 
 import asyncio
+import atexit
+import json
 import logging
+import os
+import signal
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 from bot import build_application
 from config_loader import load_config
@@ -27,12 +33,43 @@ def main():
         logger.error("TELEGRAM_OWNER_ID tidak ditemukan di .env")
         sys.exit(1)
 
+    pid_file = Path(config["paths"]["logs_dir"]).expanduser() / ".bot.pid"
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+
+    if pid_file.exists():
+        try:
+            old_pid = int(pid_file.read_text().strip())
+            os.kill(old_pid, 0)
+            logger.error("Bot sudah berjalan (PID %d). Hentikan dulu: kill %d", old_pid, old_pid)
+            sys.exit(1)
+        except (ValueError, ProcessLookupError, OSError):
+            pid_file.unlink(missing_ok=True)
+
+    pid_file.write_text(str(os.getpid()))
+
+    def cleanup_pid():
+        try:
+            pid_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    atexit.register(cleanup_pid)
+    signal.signal(signal.SIGTERM, lambda *_: cleanup_pid() or sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: cleanup_pid() or sys.exit(0))
+
     logger.info("Memulai Asisten Pribadi...")
     logger.info("Owner ID: %d", config["bot"]["owner_id"])
     logger.info("Model LLM: %s", config["llm"]["model"])
     logger.info("Poll interval: %d menit", config["git"]["poll_interval_minutes"])
 
     app = build_application()
+
+    startup_file = Path(config["paths"]["logs_dir"]).expanduser() / ".startup.json"
+    startup_file.parent.mkdir(parents=True, exist_ok=True)
+    startup_file.write_text(json.dumps({
+        "started_at": datetime.now(timezone.utc).astimezone().isoformat()
+    }))
+
     logger.info("Bot Telegram siap. Menunggu pesan...")
     app.run_polling(poll_interval=1.0, timeout=config["bot"]["polling_timeout"])
 

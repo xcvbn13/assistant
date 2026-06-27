@@ -5,11 +5,16 @@ import logging
 import re
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_OPENCODE = shutil.which("opencode") or "opencode"
+_OPENCODE = (
+    shutil.which("opencode")
+    or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
+    or "opencode"
+)
 
 SKIP_DIRS = {
     "node_modules",
@@ -87,6 +92,54 @@ def _should_skip(parts: tuple) -> bool:
     return any(p in SKIP_DIRS for p in parts)
 
 
+def _is_source_path(project_path: Path, rel_path: str) -> bool:
+    parts = tuple(Path(rel_path).parts)
+    if _should_skip(parts):
+        return False
+    fname = Path(rel_path).name
+    if fname in ALWAYS_INCLUDE:
+        return True
+    ext = Path(rel_path).suffix.lower()
+    if ext in INCLUDE_EXTS:
+        return True
+    return any(fname.endswith(e) for e in [".blade.php", ".service.ts", ".module.ts"])
+
+
+def _git_commit(project_path: Path) -> str | None:
+    try:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                           timeout=10, cwd=str(project_path))
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def _git_diff_names(project_path: Path, prev_commit: str) -> list[str]:
+    try:
+        r = subprocess.run(["git", "diff", "--name-only", prev_commit, "HEAD"],
+                           capture_output=True, text=True, timeout=30, cwd=str(project_path))
+        if r.returncode != 0:
+            return []
+        return [f.strip() for f in r.stdout.split("\n") if f.strip()]
+    except Exception:
+        return []
+
+
+def _scan_state_path(knowledge_dir: Path) -> Path:
+    return knowledge_dir / ".scan_state.json"
+
+
+def _load_scan_state(knowledge_dir: Path) -> dict:
+    try:
+        return json.loads(_scan_state_path(knowledge_dir).read_text())
+    except Exception:
+        return {}
+
+
+def _save_scan_state(knowledge_dir: Path, commit: str):
+    _scan_state_path(knowledge_dir).write_text(json.dumps({"commit": commit}))
+
+
 def list_source_files(project_path: Path) -> dict[str, list[str]]:
     """Walk project dan kelompokkan file sumber berdasarkan modul (direktori level-1)."""
     groups: dict[str, list[str]] = {}
@@ -149,97 +202,102 @@ def get_total_cost() -> float | None:
 
 
 def check_budget(config: dict) -> tuple[bool, str]:
-    """
-    Periksa budget tersisa. Return (ok, message).
-    - ok=True  → budget masih cukup
-    - ok=False → budget habis
-    """
     limit = config["llm"].get("cost_limit", 0)
     if limit <= 0:
         return True, ""
 
     current = get_total_cost()
     if current is None:
-        return True, ""  # jika gagal baca, izinkan (anggaplah belum habis)
+        return True, ""
 
-    if current >= limit:
-        return False, f"💰 Budget habis: ${current:.2f} / ${limit:.2f}"
+    today = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
+    logs_dir = Path(config["paths"]["logs_dir"]).expanduser()
+    state_file = logs_dir / ".budget_state.json"
 
-    remaining = limit - current
-    return True, f"💰 Budget: ${current:.2f} / ${limit:.2f} (sisa ${remaining:.2f})"
+    try:
+        state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    except Exception:
+        state = {}
+
+    if state.get("date") != today:
+        state = {"date": today, "start_cost": current}
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(json.dumps(state))
+
+    start_cost = state.get("start_cost", current)
+    used_today = current - start_cost
+    remaining = limit - used_today
+
+    if remaining <= 0:
+        return False, f"💰 Budget hari ini habis: ${used_today:.2f} / ${limit:.2f}"
+
+    return True, f"💰 Budget hari ini: ${used_today:.2f} / ${limit:.2f} (sisa ${remaining:.2f})"
 
 
 def build_scan_prompt(
     project_name: str, project_path: Path, groups: dict[str, list[str]], knowledge_dir: Path
 ) -> str:
-    """Bangun prompt untuk opencode menganalisis proyek dan menulis knowledge files."""
-
     tree_lines: list[str] = []
     for module, files in sorted(groups.items()):
         tree_lines.append(f"### {module}/")
         for f in sorted(files):
             tree_lines.append(f"  - {f}")
-
     file_tree = "\n".join(tree_lines)
 
-    return f"""ANDA ADALAH KNOWLEDGE ENGINE untuk proyek "{project_name}".
-
+    return f"""ANDA ADALAH KNOWLEDGE ENGINE untuk "{project_name}".
 Path proyek: {project_path}
-Direktori output knowledge: {knowledge_dir}
+Output: {knowledge_dir}/
 
-## POHON STRUKTUR PROYEK (hanya file kode sumber):
-
+## STRUKTUR FILE SUMBER:
 {file_tree}
 
-## TUGAS ANALISIS:
+## TUGAS:
+1. **Baca** file-file di atas (prioritas: config, entry point, route, model, controller, view)
+2. **Analisis**: fitur/modul bisnis, alur data, tech stack, pola arsitektur
+3. **Tulis knowledge files** di {knowledge_dir}/:
 
-### Langkah 1 — Baca File Sumber
-Baca setiap file di atas menggunakan tool Read. Prioritaskan membaca:
-- File konfigurasi utama (package.json, composer.json, Cargo.toml, go.mod, pyproject.toml, dll.)
-- File entry point (index, main, app, bootstrap)
-- File routing/route
-- Model / Database schema / Migration
-- Controller / Handler
-- View / Template / Component
+**overview.md** — Judul, deskripsi, tech stack, struktur direktori kode, daftar fitur + deskripsi 1-2 kalimat
 
-### Langkah 2 — Analisis & Klasifikasi
-Setelah membaca file-file, tentukan:
-- Apa saja fitur/modul bisnis yang ada di proyek ini?
-- Bagaimana alur data (route → controller → service → model → view)?
-- Tech stack apa yang digunakan (framework, database, library utama)?
-- Pola arsitektur apa yang diterapkan (MVC, hexagonal, service-repository, dll.)?
+**<nama-fitur>.md** — Per fitur: deskripsi (Bahasa Indonesia), daftar file terkait, fungsi tiap file (1-2 kalimat), relasi antar file, endpoint API (jika ada)
 
-### Langkah 3 — Tulis Knowledge Files
-Buat file-file markdown berikut di {knowledge_dir}/:
-
-**overview.md** — Ringkasan proyek
-- Judul dan deskripsi proyek
-- Tech stack (framework, database, library penting)
-- Struktur direktori kode (hanya direktori utama, tanpa dependensi)
-- Daftar semua fitur/modul bisnis beserta deskripsi 1-2 kalimat
-
-**<nama-fitur>.md** — Detail per fitur/modul bisnis
-
-Untuk SETIAP fitur yang kamu temukan, buat satu file:
-- Deskripsi fitur (dalam Bahasa Indonesia)
-- Daftar file terkait dengan path relatif dari root proyek
-- Penjelasan singkat fungsi setiap file (1-2 kalimat)
-- Relasi antar file (contoh: `KapalController` → `KapalService` → `Kapal` model)
-- Jika ada API endpoint dalam fitur tersebut, tulis daftar endpoint-nya
-
-## ATURAN PENTING:
-1. Gunakan **Bahasa Indonesia** untuk SEMUA deskripsi dan penjelasan
-2. Nama file, class, function, route, API endpoint, nama kolom database: **TULIS APA ADANYA** (jangan diterjemahkan)
-3. Fokus pada **KODE BISNIS**, bukan boilerplate framework atau file konfigurasi standar
-4. **JANGAN** menulis ulang kode, cukup jelaskan APA fungsinya
-5. Hanya buat file di {knowledge_dir}/, jangan buat file di tempat lain
-6. Jika proyek kecil dan hanya punya 1-2 fitur, buat overview.md saja
+## ATURAN:
+- Deskripsi: **Bahasa Indonesia**. Nama file/class/function/endpoint: **TULIS APA ADANYA**
+- Fokus pada **kode bisnis**, bukan boilerplate
+- Jangan tulis ulang kode, jelaskan fungsinya
+- Hanya tulis file di {knowledge_dir}/
+- Proyek kecil (1-2 fitur): cukup overview.md saja
 """
 
 
-def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, config: dict) -> str:
-    """Scan satu proyek dan hasilkan knowledge files via opencode."""
+def build_incremental_prompt(
+    project_name: str, project_path: Path, changed_files: list[str], knowledge_dir: Path
+) -> str:
+    changed_list = "\n".join(f"  - {f}" for f in changed_files[:80])
+    trunc_note = f"\n  ... dan {len(changed_files) - 80} file lainnya" if len(changed_files) > 80 else ""
 
+    return f"""ANDA ADALAH KNOWLEDGE ENGINE untuk "{project_name}".
+Path proyek: {project_path}
+Output: {knowledge_dir}/
+
+## FILE YANG BERUBAH:
+{changed_list}{trunc_note}
+
+## TUGAS (INCREMENTAL UPDATE):
+1. **Baca** hanya file-file yang berubah di atas (Read tool)
+2. **Baca** file knowledge yang sudah ada di {knowledge_dir}/*.md
+3. **Update** knowledge: tambah fitur baru, perbarui yang berubah, hapus yang sudah tidak relevan
+4. Jika ada fitur baru, buat `<nama-fitur>.md` baru
+5. Perbarui `overview.md` jika struktur/tech stack/fitur berubah
+
+## ATURAN:
+- Deskripsi: **Bahasa Indonesia**. Nama file/class/function/endpoint: **TULIS APA ADANYA**
+- Fokus pada **kode bisnis**, bukan boilerplate
+- Jangan tulis ulang kode, jelaskan fungsinya
+- Hanya tulis file di {knowledge_dir}/
+"""
+
+
+def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, config: dict, force_full: bool = False) -> str:
     if not project_path.exists():
         return f"❌ Direktori proyek tidak ditemukan: {project_path}"
 
@@ -250,30 +308,45 @@ def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, con
         return f"⚠️  Tidak ada file sumber di {project_name}"
 
     total_files = sum(len(files) for files in groups.values())
-    logger.info("Memindai %s — %d file sumber dalam %d modul", project_name, total_files, len(groups))
+    current_commit = _git_commit(project_path)
 
-    budget_ok, budget_msg = check_budget(config)
-    if not budget_ok:
-        return f"⏭️  {project_name} dilewati — {budget_msg}"
+    if current_commit and not force_full:
+        state = _load_scan_state(knowledge_dir)
+        prev_commit = state.get("commit")
+        if prev_commit == current_commit:
+            return f"✅ {project_name} — tidak ada perubahan sejak scan terakhir ({current_commit[:8]})"
 
-    prompt = build_scan_prompt(project_name, project_path, groups, knowledge_dir)
+        if prev_commit:
+            diff_files = _git_diff_names(project_path, prev_commit)
+            source_changed = [f for f in diff_files if _is_source_path(project_path, f)]
+            if not source_changed:
+                _save_scan_state(knowledge_dir, current_commit)
+                return f"✅ {project_name} — tidak ada perubahan file sumber ({current_commit[:8]})"
+
+            logger.info("Memindai %s — %d file berubah dari %d total", project_name, len(source_changed), total_files)
+            budget_ok, budget_msg = check_budget(config)
+            if not budget_ok:
+                return f"⏭️  {project_name} dilewati — {budget_msg}"
+            prompt = build_incremental_prompt(project_name, project_path, source_changed, knowledge_dir)
+        else:
+            logger.info("Memindai %s — scan penuh pertama, %d file", project_name, total_files)
+            budget_ok, budget_msg = check_budget(config)
+            if not budget_ok:
+                return f"⏭️  {project_name} dilewati — {budget_msg}"
+            prompt = build_scan_prompt(project_name, project_path, groups, knowledge_dir)
+    else:
+        logger.info("Memindai %s — scan penuh, %d file", project_name, total_files)
+        budget_ok, budget_msg = check_budget(config)
+        if not budget_ok:
+            return f"⏭️  {project_name} dilewati — {budget_msg}"
+        prompt = build_scan_prompt(project_name, project_path, groups, knowledge_dir)
 
     try:
         result = subprocess.run(
-            [
-                _OPENCODE,
-                "run",
-                "-m",
-                config["llm"]["model"],
-                "--format",
-                "json",
-                "--dangerously-skip-permissions",
-                "--dir",
-                str(project_path),
-                prompt,
-            ],
-            capture_output=True,
-            text=True,
+            [_OPENCODE, "run", "-m", config["llm"]["model"],
+             "--format", "json", "--dangerously-skip-permissions",
+             "--dir", str(project_path), prompt],
+            capture_output=True, text=True,
             timeout=config["llm"]["timeout_seconds"],
         )
     except subprocess.TimeoutExpired:
@@ -283,6 +356,9 @@ def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, con
 
     if result.returncode != 0:
         return f"❌ Error opencode untuk {project_name}:\n{result.stderr[-500:]}"
+
+    if current_commit:
+        _save_scan_state(knowledge_dir, current_commit)
 
     generated_files = sorted(knowledge_dir.glob("*.md"))
     if not generated_files:
