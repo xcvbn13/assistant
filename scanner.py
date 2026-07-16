@@ -342,10 +342,14 @@ def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, con
         prompt = build_scan_prompt(project_name, project_path, groups, knowledge_dir)
 
     try:
+        cmd = [_OPENCODE, "run", "-m", config["llm"]["model"],
+               "--format", "json", "--dangerously-skip-permissions",
+               "--dir", str(project_path)]
+        if config["llm"].get("variant"):
+            cmd += ["--variant", config["llm"]["variant"]]
+        cmd.append(prompt)
         result = subprocess.run(
-            [_OPENCODE, "run", "-m", config["llm"]["model"],
-             "--format", "json", "--dangerously-skip-permissions",
-             "--dir", str(project_path), prompt],
+            cmd,
             capture_output=True, text=True,
             timeout=config["llm"]["timeout_seconds"],
         )

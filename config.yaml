@@ -76,6 +76,7 @@ git:
 
 llm:
   model: "opencode-go/deepseek-v4-flash"
+  variant: "high"
   timeout_seconds: 900
   cost_limit: 5.0
 
@@ -84,5 +85,34 @@ stt:
   engine: "faster-whisper"
   model_size: "tiny"
   language: "id"
-  # ffmpeg path (opsional, akan coba cari otomatis)
+  correct_with_llm: true
   ffmpeg_path: null
+
+stock:
+  db_path: "/mnt/koleksi-si-laki-laki/stock-data/stock.db"
+  flash_model: "opencode-go/deepseek-v4-flash"
+  pro_model: "opencode-go/deepseek-v4-pro"
+  timeout_seconds: 360
+  morning_call:
+    enabled: true
+    hour: 8
+    minute: 0
+  screening:
+    enabled: false
+    interval_hours: 6
+    min_signals: 2
+    use_pro: false
+  daily_digest:
+    enabled: false
+    hour: 7
+    minute: 0
+    use_pro: true
+  alert_check:
+    enabled: false
+    interval_minutes: 60
+  price_update:
+    enabled: false
+    interval_hours: 4
+  news_fetch:
+    enabled: false
+    interval_hours: 2

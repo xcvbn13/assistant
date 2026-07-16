@@ -189,6 +189,37 @@ def extract_summary(plan: str, max_chars: int = 300) -> str:
     return result or plan[:max_chars] + "..."
 
 
+CORRECT_PROMPT = """Koreksi teks transkripsi suara Bahasa Indonesia berikut.
+Perbaiki kesalahan kata yang salah didengar oleh speech-to-text.
+JANGAN ubah maksud atau instruksi. JANGAN tambahkan informasi baru.
+JANGAN beri penjelasan atau komentar apapun.
+Balas HANYA dengan teks yang sudah dikoreksi.
+
+Teks asli: {text}"""
+
+
+def correct_transcription(text: str, config: dict) -> str:
+    cmd = [
+        _OPENCODE,
+        "run",
+        "-m",
+        config["llm"]["model"],
+    ]
+    if config["llm"].get("variant"):
+        cmd += ["--variant", config["llm"]["variant"]]
+    cmd.append(CORRECT_PROMPT.format(text=text))
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return text
+    corrected = result.stdout.strip()
+    return corrected if len(corrected) >= len(text) * 0.3 else text
+
+
 def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
     knowledge_context = load_knowledge(config, task)
 
@@ -200,16 +231,19 @@ def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
     prompt = PROMPT_TEMPLATE.format(knowledge_context=knowledge_context, task=task)
 
     try:
+        cmd = [
+            _OPENCODE,
+            "run",
+            "-m",
+            config["llm"]["model"],
+            "--format",
+            "json",
+        ]
+        if config["llm"].get("variant"):
+            cmd += ["--variant", config["llm"]["variant"]]
+        cmd.append(prompt)
         result = subprocess.run(
-            [
-                _OPENCODE,
-                "run",
-                "-m",
-                config["llm"]["model"],
-                "--format",
-                "json",
-                prompt,
-            ],
+            cmd,
             capture_output=True,
             text=True,
             timeout=config["llm"]["timeout_seconds"],

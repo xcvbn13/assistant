@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Entry point: menjalankan Telegram bot + Git poller 24/7."""
 
-import asyncio
 import atexit
 import json
 import logging
 import os
 import signal
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,10 +39,25 @@ def main():
     if pid_file.exists():
         try:
             old_pid = int(pid_file.read_text().strip())
-            os.kill(old_pid, 0)
-            logger.error("Bot sudah berjalan (PID %d). Hentikan dulu: kill %d", old_pid, old_pid)
-            sys.exit(1)
-        except (ValueError, ProcessLookupError, OSError):
+            try:
+                os.kill(old_pid, 0)
+            except (ProcessLookupError, PermissionError):
+                pid_file.unlink(missing_ok=True)
+            else:
+                logger.warning("Ditemukan instance lama (PID %d), menghentikan...", old_pid)
+                os.kill(old_pid, signal.SIGTERM)
+                for _ in range(15):
+                    try:
+                        os.kill(old_pid, 0)
+                        time.sleep(1)
+                    except (ProcessLookupError, PermissionError):
+                        break
+                else:
+                    logger.warning("SIGTERM tidak berhasil, mengirim SIGKILL ke PID %d", old_pid)
+                    os.kill(old_pid, signal.SIGKILL)
+                    time.sleep(1)
+                pid_file.unlink(missing_ok=True)
+        except (ValueError, OSError):
             pid_file.unlink(missing_ok=True)
 
     pid_file.write_text(str(os.getpid()))
