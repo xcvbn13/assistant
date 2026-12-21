@@ -9,6 +9,9 @@ paths:
   plans_dir: "~/assistant/plans"
   logs_dir: "~/assistant/logs"
 
+assistant:
+  timezone: "Asia/Jakarta"
+
 bot:
   polling_timeout: 30
 
@@ -108,7 +111,7 @@ stock:
     minute: 0
     use_pro: true
   alert_check:
-    enabled: false
+    enabled: true
     interval_minutes: 60
   price_update:
     enabled: false
@@ -116,3 +119,23 @@ stock:
   news_fetch:
     enabled: false
     interval_hours: 2
+  nightly:
+    enabled: true
+    start: "23:00"
+    end: "04:00"
+    batch_size: 8
+    ai_clean: true
+    ai_clean_batch: 15
+
+security:
+  enabled: true
+  day: "sunday"
+  hour: 7
+  minute: 0
+  days: 7
+
+server:
+  ssl_domains: []
+  monitor_services: ["assistant", "ssh", "docker"]
+  uptime_urls: []
+  docker_enabled: true

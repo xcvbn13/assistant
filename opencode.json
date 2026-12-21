@@ -1,0 +1,10 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "assistant-tools": {
+      "type": "local",
+      "command": ["bash", "run_mcp.sh"],
+      "enabled": true
+    }
+  }
+}

@@ -194,6 +194,7 @@ else
 
     info "Menginstall Python dependencies..."
     "${VENV_DIR}/bin/pip" install -q -r "${ASSISTANT_DIR}/requirements.txt"
+    chmod +x "${ASSISTANT_DIR}/run_mcp.sh" 2>/dev/null || true
     success "Python dependencies terinstal"
 
     # Voice transcription (opsional)
@@ -293,7 +294,11 @@ else
     echo ""
     read -r -p "  Install systemd service? [Y/n] " RESP
     if [[ "${RESP:-y}" =~ ^[Yy]?$ ]]; then
-        sudo cp "${SERVICE_FILE}" "${SYSTEMD_DIR}/"
+        GENERATED_SERVICE="$(mktemp)"
+        sed -e "s|__USER__|$(whoami)|g" -e "s|__ASSISTANT_DIR__|${ASSISTANT_DIR}|g" \
+            "${SERVICE_FILE}" > "${GENERATED_SERVICE}"
+        sudo cp "${GENERATED_SERVICE}" "${SYSTEMD_DIR}/assistant.service"
+        rm -f "${GENERATED_SERVICE}"
         sudo systemctl daemon-reload
         sudo systemctl enable assistant
         echo ""

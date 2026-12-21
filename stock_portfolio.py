@@ -81,7 +81,9 @@ def get_portfolio_summary(config: dict) -> dict:
 
         open_agg = []
         for tk, agg in sorted(aggregated.items()):
-            current_price = feeder.fetch_current_price(tk)
+            latest = db.get_latest_price(conn, tk)
+            current_price = latest["close"] if latest else None
+            price_date = latest["trade_date"] if latest else None
             avg_price = agg["total_cost"] / agg["qty"]
             buy_total = agg["total_cost"]
             cur_total = (current_price * agg["qty"]) if current_price else buy_total
@@ -94,7 +96,8 @@ def get_portfolio_summary(config: dict) -> dict:
                 "qty": agg["qty"],
                 "avg_price": avg_price,
                 "buy_total": buy_total,
-                "current_price": current_price,
+                "current_price": current_price if current_price is not None else avg_price,
+                "price_date": price_date,
                 "current_total": cur_total,
                 "pnl": pnl,
                 "pnl_pct": pnl_pct,
@@ -134,28 +137,28 @@ def check_alerts(config: dict) -> list[dict]:
     conn = db.get_connection(config)
     try:
         watchlist = db.get_watchlist(conn)
+        alerts = []
+        for w in watchlist:
+            latest = db.get_latest_price(conn, w["ticker"])
+            price = latest["close"] if latest else None
+            if not price:
+                continue
+            if w["alert_high"] and price >= w["alert_high"]:
+                alerts.append({
+                    "ticker": w["ticker"],
+                    "current_price": price,
+                    "alert_type": "HIGH",
+                    "alert_price": w["alert_high"],
+                    "notes": w.get("notes"),
+                })
+            if w["alert_low"] and price <= w["alert_low"]:
+                alerts.append({
+                    "ticker": w["ticker"],
+                    "current_price": price,
+                    "alert_type": "LOW",
+                    "alert_price": w["alert_low"],
+                    "notes": w.get("notes"),
+                })
+        return alerts
     finally:
         conn.close()
-
-    alerts = []
-    for w in watchlist:
-        price = feeder.fetch_current_price(w["ticker"])
-        if not price:
-            continue
-        if w["alert_high"] and price >= w["alert_high"]:
-            alerts.append({
-                "ticker": w["ticker"],
-                "current_price": price,
-                "alert_type": "HIGH",
-                "alert_price": w["alert_high"],
-                "notes": w.get("notes"),
-            })
-        if w["alert_low"] and price <= w["alert_low"]:
-            alerts.append({
-                "ticker": w["ticker"],
-                "current_price": price,
-                "alert_type": "LOW",
-                "alert_price": w["alert_low"],
-                "notes": w.get("notes"),
-            })
-    return alerts

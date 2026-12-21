@@ -1,14 +1,14 @@
 [Unit]
-Description=Personal Assistant Bot (Telegram + Knowledge Engine)
+Description=Linux Personal Assistant (Telegram + Finance + Server Ops)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=raspberry_techno
-WorkingDirectory=/home/raspberry_techno/assistant
-Environment="PATH=/home/raspberry_techno/.opencode/bin:/home/raspberry_techno/assistant/.venv/bin:/home/raspberry_techno/.local/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStart=/home/raspberry_techno/assistant/.venv/bin/python /home/raspberry_techno/assistant/main.py
+User=__USER__
+WorkingDirectory=__ASSISTANT_DIR__
+Environment="PATH=__ASSISTANT_DIR__/.venv/bin:%h/.opencode/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=__ASSISTANT_DIR__/.venv/bin/python __ASSISTANT_DIR__/main.py
 Restart=always
 RestartSec=10
 

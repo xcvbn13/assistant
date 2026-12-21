@@ -194,48 +194,10 @@ def _build_analysis_prompt(ticker: str, indicators: dict, signals: list[dict],
 def _run_opencode(prompt: str, model: str = FLASH_MODEL,
                   variant: Optional[str] = None,
                   timeout: int = 120) -> Optional[str]:
-    cmd = [_OPENCODE, "run", "-m", model, "--format", "json"]
-    if variant:
-        cmd += ["--variant", variant]
-    cmd.append(prompt)
-
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        logger.error("OpenCode timeout (%ds)", timeout)
-        return None
-    except FileNotFoundError:
-        logger.error("OpenCode CLI tidak ditemukan")
-        return None
-
-    if result.returncode != 0:
-        err = result.stderr[-300:] if result.stderr else "Unknown"
-        logger.error("OpenCode error: %s", err)
-        return None
-
-    parts = []
-    for line in result.stdout.strip().split("\n"):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        etype = event.get("type", "")
-        if etype in ("text", "assistant"):
-            content = ""
-            if etype == "text":
-                part = event.get("part", {})
-                if part.get("type") == "text":
-                    content = part.get("text", "")
-            else:
-                msg = event.get("message", {})
-                if not msg.get("thinking", False):
-                    content = msg.get("content", "")
-            if content:
-                parts.append(content)
-    return "".join(parts).strip()
+    from agent import run_opencode
+    if variant and "#" not in model:
+        model = f"{model}#{variant}"
+    return run_opencode(prompt, model=model, timeout=timeout)
 
 
 def analyze_stock(ticker: str, indicators: dict, signals: list[dict],

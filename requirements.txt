@@ -1,7 +1,9 @@
 pandas>=2.0.0
+numpy>=1.26.0
 yfinance>=0.2.40
 lxml>=4.9.0
 feedparser>=6.0.0
 python-telegram-bot[job-queue]==22.4
 PyYAML==6.0.2
 python-dotenv==1.1.1
+Pillow>=10.0.0

@@ -1,4 +1,4 @@
-# Instalasi Personal Assistant di Raspberry Pi
+# Instalasi Personal Assistant di Linux (termasuk Raspberry Pi)
 
 ## Prasyarat
 
@@ -274,3 +274,41 @@ Atau auto-sync realtime (setiap 30 detik):
 | `config.yaml` | `git.target_branch` | Nama branch development |
 | `config.yaml` | `stt.enabled` | `false` kalau tidak pakai voice |
 | `sync.sh` (laptop) | `RPI_TAILSCALE_IP` | IP Tailscale RPi |
+
+---
+
+## Fitur Asisten Linux (Finansial + Server Ops)
+
+### Konfigurasi `.env`
+Salin dari `.env.example`, lalu sesuaikan. Variabel penting:
+
+| Variabel | Default | Fungsi |
+|---|---|---|
+| `TIMEZONE` | `Asia/Jakarta` | Timezone jadwal morning call, nightly, laporan mingguan |
+| `NIGHTLY_SCRAPE_START` / `NIGHTLY_SCRAPE_END` | `23:00` / `04:00` | Window scraping emiten malam |
+| `NIGHTLY_AI_CLEAN` | `true` | Cleaning data mentah dengan agentic AI (fallback heuristik) |
+| `MORNING_CALL_ENABLED` / `_HOUR` / `_MINUTE` | `true` / `8` / `0` | Saran teknikal + sentimen tiap pagi |
+| `SECURITY_REPORT_DAY` / `_HOUR` / `_MINUTE` | `sunday` / `7` / `0` | Laporan keamanan mingguan (gambar tabel) |
+| `SSL_DOMAINS` | kosong | Domain untuk SSL monitor (pisah koma) |
+| `MONITOR_SERVICES` | `assistant,ssh,docker` | Unit systemd yang dipantau |
+| `UPTIME_URLS` | kosong | URL HTTP yang dicek uptime-nya |
+
+### Kebijakan Data Financial Intelligence Agent
+- **On-demand (fresh, hanya saat diminta):** harga/quote terbaru, profil/fundamental terbaru, berita terbaru — lewat `/update <ticker>` atau tool `refresh_market_data`.
+- **Nightly (23:00–04:00):** profil emiten, laporan fundamental, earnings, insider, kalender ekonomi, arsip berita + sentimen, dan harga historis. Data ini sudah siap dipakai untuk keputusan tanpa fetch publik.
+- **Default tool/keputusan:** `stock_scanner`, `technical_analyzer`, `fundamental_analyzer`, `earnings_monitor`, `news_sentiment`, `insider_activity`, `portfolio_tracker`, `watchlist_alerts`, `economic_calendar`, `investment_research`, `morning_advice`.
+
+### Command Telegram Baru
+- Finansial: `/sinyal`, `/riset <kode>`, `/fundamental <kode>`, `/earnings [kode]`, `/sentimen [kode]`, `/insider [kode]`, `/kalender [hari]`, `/morning`, `/portfolio`, `/pantau cek`, `/update <kode>`
+- Server: `/health`, `/docker`, `/logs`, `/services`, `/ssl`, `/uptime`, `/security [text]`
+- Chat interaktif: kirim pesan biasa (bot pakai sesi riwayat + MCP tools); `/reset` hapus riwayat.
+
+### MCP Server
+`opencode.json` mendaftarkan `assistant-tools` (stdio) lewat `run_mcp.sh` → `mcp_server.py`.
+Tools tersedia untuk 10 fitur finansial + `server_health`, `docker_manager`, `log_analyzer`,
+`service_monitor`, `service_action`, `ssl_monitor`, `uptime_monitor`, `security_report`.
+
+### Nightly manual
+```bash
+python3 nightly_scraper.py --once --force
+```

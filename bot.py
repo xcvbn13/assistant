@@ -16,7 +16,7 @@ from collections import defaultdict
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-from config_loader import load_config
+from config_loader import load_config, get_timezone
 from githook import (
     check_all_repos,
     clone_repo,
@@ -33,6 +33,12 @@ import stock_feeder as feeder
 import stock_formatters as stock_fmt
 import stock_news as stocknews
 import stock_corpact as corpact
+import stock_portfolio as stock_portfolio
+import chat as chat_mod
+import financial_agent as fin
+import server_ops
+import security_report
+import nightly_scraper
 
 _OPENCODE = (
     shutil.which("opencode")
@@ -51,6 +57,8 @@ MESSAGES_LOG = LOGS_DIR / "messages"
 ERRORS_LOG = LOGS_DIR / "errors"
 PROMPT_STATE_FILE = LOGS_DIR / ".prompt_state.json"
 STARTUP_FILE = LOGS_DIR / ".startup.json"
+ALERT_STATE_FILE = LOGS_DIR / ".alert_state.json"
+_NIGHTLY_RUNNING = False
 
 
 class OwnerFilter(filters.UpdateFilter):
@@ -200,49 +208,42 @@ def log_error(context: str, error: Exception):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+HELP_TEXT = (
+    "🤖 **Asisten Linux** siap. Chat bebas untuk tanya/aksi; tools MCP aktif.\n\n"
+    "📈 **Saham & Finansial:**\n"
+    "/saham `<kode>` [pro] — Analisis teknikal + AI\n"
+    "/sinyal — Screening saham\n"
+    "/riset `<kode>` — Investment thesis (data lokal)\n"
+    "/fundamental `<kode>` — Analisis fundamental\n"
+    "/earnings [kode] — Earnings monitor\n"
+    "/sentimen [kode] — Sentimen berita\n"
+    "/insider [kode] — Transaksi insider\n"
+    "/kalender [hari] — Kalender ekonomi\n"
+    "/morning — Morning call manual\n"
+    "/portfolio [tambah/jual/refresh] — Portfolio tracker\n"
+    "/pantau [tambah/hapus/cek] — Watchlist alert\n"
+    "/berita [ticker] — Berita pasar\n"
+    "/update [ticker] — Refresh data on-demand\n\n"
+    "🖥️ **Server:**\n"
+    "/health — CPU/RAM/disk/suhu/uptime\n"
+    "/docker [list|logs|start|stop|restart] — Docker\n"
+    "/logs [unit] [baris] — Log analyzer\n"
+    "/services [nama|all|action] — Service monitor\n"
+    "/ssl [domain] — SSL monitor\n"
+    "/uptime — Uptime + URL check\n"
+    "/security [text] — Laporan keamanan\n\n"
+    "💻 **Dev & Bot:**\n"
+    "/clone /scan /status /whats_new /models /model /variant\n"
+    "/bot_stats /prompt_on /prompt_off /reset /help"
+)
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🤖 **Asisten Pribadi** siap.\n\n"
-        "Kirim tugas pemrograman sebagai teks atau voice note.\n"
-        "Aku akan menganalisis dan membuat rencana implementasi.\n\n"
-        "📈 **Saham:**\n"
-        "/saham `<kode>` [pro] — Analisis saham\n"
-        "/sinyal [pro] — Screening sinyal trading\n"
-        "/berita [ticker] — Berita pasar\n"
-        "/update [ticker] — Update data harga\n"
-        "/pantau — Watchlist alert\n\n"
-        "💻 **Dev:**\n"
-        "/clone `<url>` [branch] — Clone repo\n"
-        "/scan [nama] — Pindai proyek\n"
-        "/whats_new — Cek perubahan repo\n"
-        "/models — Daftar model AI\n"
-        "/model [nama] — Ganti model AI\n"
-        "/variant [level] — Atur reasoning effort\n"
-        "/status — Status repositori\n"
-        "/bot_stats — Statistik & budget bot\n"
-        "/prompt_on — Aktifkan prompt\n"
-        "/prompt_off — Nonaktifkan prompt\n"
-        "/help — Bantuan"
-    )
+    await update.message.reply_text(HELP_TEXT)
 
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "**Cara menggunakan:**\n\n"
-        "1. Clone proyek via Telegram:\n"
-        "   `/clone https://github.com/user/repo`\n"
-        "2. Kirim pesan teks atau voice note berisi tugas\n"
-        "3. Bot akan menganalisis dan membuat rencana\n\n"
-        "📈 **Saham:**\n"
-        "/saham `<kode>` [pro] — Analisis teknikal + AI\n"
-        "/sinyal [pro] — Screening sinyal market\n"
-        "/berita [ticker] — Berita pasar\n"
-        "/update [ticker] — Update data harga\n"
-        "/pantau — Watchlist alert\n\n"
-        "💻 **Dev:**\n"
-        "/clone `/scan /whats_new /models /model /variant /status /bot_stats`\n"
-        "/prompt_on /prompt_off"
-    )
+    await update.message.reply_text(HELP_TEXT)
 
 
 async def cmd_scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -359,6 +360,37 @@ async def process_and_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     log_message(update, task=task, response=summary, plan_path=str(plan_path))
 
 
+async def _send_long(update: Update, text: str, status_msg=None):
+    chunks = [text[i:i + 3900] for i in range(0, len(text), 3900)] or [""]
+    for idx, chunk in enumerate(chunks):
+        try:
+            if idx == 0 and status_msg is not None:
+                await status_msg.edit_text(chunk)
+            else:
+                await update.message.reply_text(chunk)
+        except Exception:
+            await update.message.reply_text(chunk)
+
+
+async def chat_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str):
+    status_msg = await update.message.reply_text("💬 Berpikir...")
+    chat_id = update.effective_chat.id if update.effective_chat else OWNER_ID
+    try:
+        reply = await asyncio.to_thread(chat_mod.chat_reply, CONFIG, chat_id, text)
+    except Exception as e:
+        log_error("chat", e)
+        reply = None
+    if reply:
+        await _send_long(update, reply, status_msg)
+        log_message(update, task=text, response=reply)
+        return
+    try:
+        await status_msg.edit_text("⏳ Memproses sebagai tugas...")
+    except Exception:
+        pass
+    await process_and_reply(update, context, text)
+
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
@@ -378,7 +410,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(build_bot_stats())
         return
 
-    await process_and_reply(update, context, text)
+    await chat_flow(update, context, text)
 
 
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -493,7 +525,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(build_bot_stats())
         return
 
-    await process_and_reply(update, context, corrected)
+    await chat_flow(update, context, corrected)
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -729,7 +761,22 @@ async def cmd_saham(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not analysis:
             await status_msg.edit_text(f"❌ Data untuk saham `{ticker}` tidak tersedia.\nCoba `/saham {ticker} force` untuk fetch data.")
             return
-        info = await asyncio.to_thread(feeder.fetch_info, ticker)
+        conn = stockdb.get_connection(CONFIG)
+        try:
+            company = stockdb.get_company(conn, ticker) or {}
+        finally:
+            conn.close()
+        if company.get("name"):
+            info = {
+                "name": company["name"], "sector": company.get("sector") or "N/A",
+                "industry": company.get("industry") or "N/A",
+                "market_cap": company.get("market_cap"), "pe_ratio": company.get("pe_ratio"),
+                "pb_ratio": company.get("pb_ratio"), "dividend_yield": company.get("dividend_yield"),
+                "beta": company.get("beta"), "eps": company.get("eps"),
+                "52w_high": company.get("high_52w"), "52w_low": company.get("low_52w"),
+            }
+        else:
+            info = await asyncio.to_thread(feeder.fetch_info, ticker)
         news_list = await asyncio.to_thread(stocknews.find_ticker_news, CONFIG, ticker)
     except Exception as e:
         log_error("saham_fetch", e)
@@ -797,10 +844,8 @@ async def cmd_sinyal(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_pantau(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         try:
-            conn = stockdb.get_connection(CONFIG)
-            watchlist = stockdb.get_watchlist(conn)
-            conn.close()
-            text = stock_fmt.format_watchlist(watchlist)
+            data = await asyncio.to_thread(fin.watchlist_status, CONFIG)
+            text = stock_fmt.format_watchlist(data["watchlist"], data["prices"])
             await update.message.reply_text(text)
         except Exception as e:
             log_error("pantau_view", e)
@@ -808,6 +853,26 @@ async def cmd_pantau(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     sub = context.args[0].lower()
+
+    if sub == "cek":
+        status_msg = await update.message.reply_text("🔔 Cek alert watchlist (refresh harga)...")
+        try:
+            data = await asyncio.to_thread(fin.watchlist_alerts, CONFIG, True)
+            alerts = data["alerts"]
+            if not alerts:
+                await status_msg.edit_text("✅ Tidak ada alert watchlist.")
+                return
+            lines = ["🔔 *Watchlist Alerts:*"]
+            for a in alerts:
+                lines.append(
+                    f"• *{a['ticker']}* {a['alert_type']} — Rp {a['current_price']:,.0f} "
+                    f"(trigger {a['alert_price']:,.0f})"
+                )
+            await status_msg.edit_text("\n".join(lines))
+        except Exception as e:
+            log_error("pantau_cek", e)
+            await status_msg.edit_text(f"❌ Gagal cek alert: {e}")
+        return
 
     if sub == "tambah" and len(context.args) >= 2:
         ticker = context.args[1].upper()
@@ -858,9 +923,10 @@ async def cmd_pantau(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         await update.message.reply_text(
             "⭐ *Watchlist*\n\n"
-            "`/pantau` — Lihat watchlist\n"
+            "`/pantau` — Lihat watchlist + harga lokal\n"
             "`/pantau tambah <ticker> [high=X] [low=X]` — Tambah\n"
-            "`/pantau hapus <ticker>` — Hapus\n\n"
+            "`/pantau hapus <ticker>` — Hapus\n"
+            "`/pantau cek` — Refresh harga + cek alert\n\n"
             "Contoh: `/pantau tambah BBCA high=10000 low=9000`"
         )
 
@@ -890,10 +956,13 @@ async def cmd_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ticker = context.args[0].upper() if context.args else None
 
     if ticker:
-        status_msg = await update.message.reply_text(f"📡 Update data *{ticker}*...")
+        status_msg = await update.message.reply_text(f"📡 Refresh on-demand *{ticker}*...")
         try:
-            count = await asyncio.to_thread(feeder.update_ticker, CONFIG, ticker)
-            await status_msg.edit_text(f"✅ *{ticker}*: {count} baris data diperbarui")
+            res = await asyncio.to_thread(fin.refresh_ticker, CONFIG, ticker)
+            await status_msg.edit_text(
+                f"✅ *{ticker}*: {res.get('price_rows', 0)} baris harga, "
+                f"profil {'ok' if res.get('profile') else 'skip'}, berita {res.get('news', 0)} artikel"
+            )
         except Exception as e:
             await status_msg.edit_text(f"❌ Gagal update {ticker}: {e}")
     else:
@@ -927,65 +996,90 @@ async def gc_job(context: ContextTypes.DEFAULT_TYPE):
         logger.info("GC: collected %d objects", collected)
 
 
-MORNING_CALL_PROMPT = """Anda adalah analis pasar saham Indonesia. Berikut hasil screening teknikal hari ini:
-
-{screen_table}
-
-Buat ringkasan pagi dalam Bahasa Indonesia (maks 8 baris):
-1. Sentimen pasar: 1 kalimat
-2. Sektor yang kuat hari ini
-3. 3 saham top pick + alasan singkat
-4. Risiko yang perlu diwaspadai
-
-JANGAN gunakan tools."""
-
-
 async def morning_call_job(context: ContextTypes.DEFAULT_TYPE):
     stock_cfg = CONFIG.get("stock", {})
     if not stock_cfg.get("morning_call", {}).get("enabled", True):
         return
     try:
-        tickers = feeder.IDX_TICKERS[:40]
-        conn = stockdb.get_connection(CONFIG)
-        for ticker in tickers:
-            records = feeder.fetch_price_history(ticker, period="5d")
-            if records:
-                for r in records:
-                    stockdb.insert_price(conn, r["ticker"], r["trade_date"],
-                                         r["open"], r["high"], r["low"], r["close"], r["volume"])
-        conn.commit()
-        conn.close()
-
-        results = stock_analyzer.screen_market(CONFIG, min_signals=2)
-        if not results:
-            logger.info("Morning call: tidak ada sinyal")
-            return
-
-        top15 = results[:15]
-        lines = ["*Morning Call \\|* " + datetime.now(timezone.utc).astimezone().strftime("%d %b %Y"), ""]
-        lines.append("| Ticker | Harga | Chg% | RSI | Sinyal | Score |")
-        lines.append("|--------|-------|------|-----|--------|-------|")
-        for r in top15:
-            sig_types = ", ".join(s["type"] for s in r["signals"][:2])
-            analysis = stock_analyzer.analyze_ticker(CONFIG, r["ticker"])
-            rsi_str = f"{analysis['indicators']['rsi']:.0f}" if analysis and analysis.get("indicators", {}).get("rsi") else "?"
-            lines.append(
-                f"| *{r['ticker']}* | {r['close']:,.0f} | {r.get('change_pct') or 0:+.1f}% "
-                f"| {rsi_str} | {sig_types} | {r['buy_pct']:.0f}% |"
-            )
-
-        table = stock_fmt.format_screening(top15)
-        prompt = MORNING_CALL_PROMPT.format(screen_table=table)
-        ai_summary = stock_ai._run_opencode(prompt, model="opencode-go/deepseek-v4-flash", timeout=90)
-
-        text = "\n".join(lines)
-        if ai_summary:
-            text += f"\n\n🤖 *AI Summary:*\n{ai_summary[:2000]}"
-
-        await context.bot.send_message(chat_id=OWNER_ID, text=text)
-        logger.info("Morning call sent")
+        data = await asyncio.to_thread(fin.morning_advice, CONFIG)
+        text = data.get("text") or "⚠️ Morning call kosong."
+        await context.bot.send_message(chat_id=OWNER_ID, text=text[:4000])
+        logger.info("Morning call terkirim")
     except Exception as e:
         log_error("morning_call", e)
+
+
+async def nightly_scrape_job(context: ContextTypes.DEFAULT_TYPE):
+    global _NIGHTLY_RUNNING
+    if _NIGHTLY_RUNNING:
+        return
+    nightly = CONFIG.get("stock", {}).get("nightly", {})
+    if not nightly.get("enabled", True):
+        return
+    now = datetime.now(get_timezone(CONFIG))
+    if not nightly_scraper.in_window(now, nightly.get("start", "23:00"), nightly.get("end", "04:00")):
+        return
+    _NIGHTLY_RUNNING = True
+    try:
+        res = await asyncio.to_thread(nightly_scraper.run_window, CONFIG, now)
+        logger.info("Nightly scrape: %s", res)
+    except Exception as e:
+        log_error("nightly_scrape", e)
+    finally:
+        _NIGHTLY_RUNNING = False
+
+
+async def alert_check_job(context: ContextTypes.DEFAULT_TYPE):
+    alert_cfg = CONFIG.get("stock", {}).get("alert_check", {})
+    if not alert_cfg.get("enabled", True):
+        return
+    try:
+        data = await asyncio.to_thread(fin.watchlist_alerts, CONFIG, True)
+        alerts = data.get("alerts", [])
+        active = {f"{a['ticker']}:{a['alert_type']}" for a in alerts}
+        try:
+            previous = set(json.loads(ALERT_STATE_FILE.read_text())) if ALERT_STATE_FILE.exists() else set()
+        except Exception:
+            previous = set()
+        new_alerts = [a for a in alerts if f"{a['ticker']}:{a['alert_type']}" not in previous]
+        ALERT_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        ALERT_STATE_FILE.write_text(json.dumps(sorted(active)))
+        if new_alerts:
+            lines = ["🔔 *Watchlist Alert:*"]
+            for a in new_alerts:
+                lines.append(
+                    f"• *{a['ticker']}* {a['alert_type']} — Rp {a['current_price']:,.0f} "
+                    f"(trigger Rp {a['alert_price']:,.0f})"
+                )
+            await context.bot.send_message(chat_id=OWNER_ID, text="\n".join(lines))
+    except Exception as e:
+        log_error("alert_check", e)
+
+
+async def weekly_security_job(context: ContextTypes.DEFAULT_TYPE):
+    sec = CONFIG.get("security", {})
+    if not sec.get("enabled", True):
+        return
+    now = datetime.now(get_timezone(CONFIG))
+    day_map = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+               "friday": 4, "saturday": 5, "sunday": 6}
+    target = day_map.get(str(sec.get("day", "sunday")).lower(), 6)
+    if now.weekday() != target:
+        return
+    try:
+        report = await asyncio.to_thread(security_report.build_report, CONFIG)
+        try:
+            png = await asyncio.to_thread(security_report.render_table_png, report)
+            await context.bot.send_photo(
+                chat_id=OWNER_ID, photo=png,
+                caption=f"🔐 Laporan Keamanan Server — {report['hostname']} ({report['days']} hari)",
+            )
+        except Exception as render_err:
+            logger.warning("render png gagal: %s", render_err)
+            text = security_report.format_text(report)
+            await context.bot.send_message(chat_id=OWNER_ID, text=f"```\n{text}\n```")
+    except Exception as e:
+        log_error("weekly_security", e)
 
 
 async def cmd_corpact(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1027,6 +1121,294 @@ async def cmd_corpact(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await status_msg.edit_text(f"❌ Gagal: {e}")
 
 
+async def _edit_or_send(update: Update, status_msg, text: str):
+    try:
+        await status_msg.edit_text(text[:4000])
+        if len(text) > 4000:
+            for i in range(4000, len(text), 3900):
+                await update.message.reply_text(text[i:i + 3900])
+    except Exception:
+        await _send_long(update, text)
+
+
+async def cmd_health(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = await update.message.reply_text("🖥️ Cek kesehatan server...")
+    try:
+        data = await asyncio.to_thread(server_ops.server_health)
+        await _edit_or_send(update, msg, server_ops.format_health(data))
+    except Exception as e:
+        log_error("health", e)
+        await _edit_or_send(update, msg, f"❌ Gagal cek health: {e}")
+
+
+async def cmd_docker(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args or []
+    action = args[0].lower() if args else "list"
+    container = None
+    lines = 50
+    if action == "logs":
+        if len(args) < 2:
+            await update.message.reply_text("Penggunaan: `/docker logs <container> [baris]`")
+            return
+        container = args[1]
+        if len(args) >= 3 and args[2].isdigit():
+            lines = int(args[2])
+    elif action in ("start", "stop", "restart", "inspect"):
+        if len(args) < 2:
+            await update.message.reply_text(f"Penggunaan: `/docker {action} <container>`")
+            return
+        container = args[1]
+    elif action != "list":
+        await update.message.reply_text("Penggunaan: `/docker [list|logs|start|stop|restart|inspect] ...`")
+        return
+    msg = await update.message.reply_text(f"🐳 Docker {action}...")
+    try:
+        res = await asyncio.to_thread(server_ops.docker_manager, action, container, lines)
+        await _edit_or_send(update, msg, server_ops.format_docker(res))
+    except Exception as e:
+        log_error("docker", e)
+        await _edit_or_send(update, msg, f"❌ Docker error: {e}")
+
+
+async def cmd_logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args or []
+    unit = None
+    keyword = None
+    lines = 100
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-e", "--grep") and i + 1 < len(args):
+            keyword = args[i + 1]
+            i += 2
+            continue
+        if a.isdigit():
+            lines = int(a)
+        elif unit is None:
+            unit = a
+        i += 1
+    msg = await update.message.reply_text("📜 Menganalisis log...")
+    try:
+        res = await asyncio.to_thread(server_ops.log_analyzer, unit, lines, "1h", keyword, None)
+        await _edit_or_send(update, msg, server_ops.format_logs(res))
+    except Exception as e:
+        log_error("logs", e)
+        await _edit_or_send(update, msg, f"❌ Gagal analisis log: {e}")
+
+
+async def cmd_services(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args or []
+    action = args[0].lower() if args else ""
+    if action in ("start", "stop", "restart", "reload") and len(args) >= 2:
+        msg = await update.message.reply_text(f"⚙️ {action} {args[1]}...")
+        try:
+            res = await asyncio.to_thread(server_ops.service_action, args[1], action)
+            text = f"✅ Service {action} `{args[1]}` berhasil." if res.get("ok") else f"❌ Gagal: {res.get('error')}"
+            await _edit_or_send(update, msg, text)
+        except Exception as e:
+            log_error("service_action", e)
+            await _edit_or_send(update, msg, f"❌ {e}")
+        return
+    list_all = action == "all"
+    name = None if list_all or not args else args[0]
+    msg = await update.message.reply_text("⚙️ Cek service...")
+    try:
+        res = await asyncio.to_thread(server_ops.service_monitor, name, list_all, CONFIG)
+        await _edit_or_send(update, msg, server_ops.format_services(res))
+    except Exception as e:
+        log_error("services", e)
+        await _edit_or_send(update, msg, f"❌ Gagal cek service: {e}")
+
+
+async def cmd_ssl(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    domains = None
+    if context.args:
+        domains = [d.strip() for d in ",".join(context.args).split(",") if d.strip()]
+    msg = await update.message.reply_text("🔒 Cek sertifikat SSL...")
+    try:
+        res = await asyncio.to_thread(server_ops.ssl_monitor, CONFIG, domains)
+        await _edit_or_send(update, msg, server_ops.format_ssl(res))
+    except Exception as e:
+        log_error("ssl", e)
+        await _edit_or_send(update, msg, f"❌ SSL error: {e}")
+
+
+async def cmd_uptime(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = await update.message.reply_text("⏱️ Cek uptime...")
+    try:
+        res = await asyncio.to_thread(server_ops.uptime_monitor, CONFIG)
+        await _edit_or_send(update, msg, server_ops.format_uptime(res))
+    except Exception as e:
+        log_error("uptime", e)
+        await _edit_or_send(update, msg, f"❌ Uptime error: {e}")
+
+
+async def cmd_security(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    as_text = bool(context.args and context.args[0].lower() == "text")
+    msg = await update.message.reply_text("🔐 Menyusun laporan keamanan...")
+    try:
+        report = await asyncio.to_thread(security_report.build_report, CONFIG)
+        if not as_text:
+            try:
+                png = await asyncio.to_thread(security_report.render_table_png, report)
+                await msg.edit_text("🔐 Laporan keamanan siap.")
+                await update.message.reply_photo(
+                    photo=png,
+                    caption=f"🔐 Laporan Keamanan Server — {report['hostname']} ({report['days']} hari)",
+                )
+                return
+            except Exception as render_err:
+                logger.warning("render security png: %s", render_err)
+        text = security_report.format_text(report)
+        await _edit_or_send(update, msg, f"```\n{text}\n```")
+    except Exception as e:
+        log_error("security", e)
+        await _edit_or_send(update, msg, f"❌ Gagal buat laporan: {e}")
+
+
+async def cmd_riset(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Penggunaan: `/riset <ticker>`")
+        return
+    ticker = context.args[0].upper()
+    msg = await update.message.reply_text(f"🧠 Menyusun riset *{ticker}* dari data lokal...")
+    try:
+        data = await asyncio.to_thread(fin.investment_research, CONFIG, ticker)
+        await _edit_or_send(update, msg, f"📄 *{ticker}*\n\n{data['analysis']}")
+    except Exception as e:
+        log_error("riset", e)
+        await _edit_or_send(update, msg, f"❌ Gagal riset: {e}")
+
+
+async def cmd_fundamental(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Penggunaan: `/fundamental <ticker>`")
+        return
+    ticker = context.args[0].upper()
+    msg = await update.message.reply_text(f"🏢 Analisis fundamental *{ticker}*...")
+    try:
+        data = await asyncio.to_thread(fin.fundamental_analysis, CONFIG, ticker)
+        await _edit_or_send(update, msg, fin.format_fundamental(data))
+    except Exception as e:
+        log_error("fundamental", e)
+        await _edit_or_send(update, msg, f"❌ Gagal fundamental: {e}")
+
+
+async def cmd_earnings(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    ticker = context.args[0].upper() if context.args else None
+    msg = await update.message.reply_text("📈 Cek earnings...")
+    try:
+        data = await asyncio.to_thread(fin.earnings_monitor, CONFIG, ticker)
+        await _edit_or_send(update, msg, fin.format_earnings(data))
+    except Exception as e:
+        log_error("earnings", e)
+        await _edit_or_send(update, msg, f"❌ Gagal earnings: {e}")
+
+
+async def cmd_sentimen(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    ticker = context.args[0].upper() if context.args else None
+    msg = await update.message.reply_text("📰 Analisis sentimen...")
+    try:
+        data = await asyncio.to_thread(fin.news_sentiment, CONFIG, ticker)
+        await _edit_or_send(update, msg, fin.format_sentiment(data))
+    except Exception as e:
+        log_error("sentimen", e)
+        await _edit_or_send(update, msg, f"❌ Gagal sentimen: {e}")
+
+
+async def cmd_insider(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    ticker = context.args[0].upper() if context.args else None
+    msg = await update.message.reply_text("🕵️ Cek insider activity...")
+    try:
+        data = await asyncio.to_thread(fin.insider_activity, CONFIG, ticker)
+        await _edit_or_send(update, msg, fin.format_insider(data))
+    except Exception as e:
+        log_error("insider", e)
+        await _edit_or_send(update, msg, f"❌ Gagal insider: {e}")
+
+
+async def cmd_kalender(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    days = 7
+    if context.args and context.args[0].isdigit():
+        days = int(context.args[0])
+    msg = await update.message.reply_text("📅 Cek kalender ekonomi...")
+    try:
+        data = await asyncio.to_thread(fin.economic_calendar, CONFIG, days)
+        await _edit_or_send(update, msg, fin.format_calendar(data))
+    except Exception as e:
+        log_error("kalender", e)
+        await _edit_or_send(update, msg, f"❌ Gagal kalender: {e}")
+
+
+async def cmd_morning(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = await update.message.reply_text("🌅 Menyusun morning call dari data lokal...")
+    try:
+        data = await asyncio.to_thread(fin.morning_advice, CONFIG)
+        await _edit_or_send(update, msg, data.get("text") or "Tidak ada data.")
+    except Exception as e:
+        log_error("morning_cmd", e)
+        await _edit_or_send(update, msg, f"❌ Gagal morning call: {e}")
+
+
+async def cmd_portfolio(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args or []
+    sub = args[0].lower() if args else "lihat"
+
+    if sub in ("tambah", "beli") and len(args) >= 4:
+        try:
+            ticker = args[1].upper()
+            price = float(args[2])
+            qty = int(args[3])
+            buy_date = args[4] if len(args) > 4 else None
+            pos_id = await asyncio.to_thread(stock_portfolio.add_buy, CONFIG, ticker, price, qty, buy_date)
+            await update.message.reply_text(f"✅ Posisi #{pos_id}: {ticker} {qty} @ Rp {price:,.0f}")
+        except Exception as e:
+            await update.message.reply_text(f"❌ Gagal tambah posisi: {e}")
+        return
+
+    if sub in ("jual", "close") and len(args) >= 3:
+        try:
+            pos_id = int(args[1])
+            price = float(args[2])
+            sell_date = args[3] if len(args) > 3 else None
+            res = await asyncio.to_thread(stock_portfolio.close_sell, CONFIG, pos_id, price, sell_date)
+            if not res:
+                await update.message.reply_text(f"❌ Posisi #{pos_id} tidak ditemukan.")
+            elif res.get("error"):
+                await update.message.reply_text(f"❌ {res['error']}")
+            else:
+                await update.message.reply_text(
+                    f"✅ Posisi #{pos_id} ditutup: P/L Rp {res['profit']:+,.0f} ({res['profit_pct']:+.1f}%)"
+                )
+        except Exception as e:
+            await update.message.reply_text(f"❌ Gagal jual posisi: {e}")
+        return
+
+    if sub not in ("lihat", "refresh"):
+        await update.message.reply_text(
+            "💰 *Portfolio Tracker*\n\n"
+            "`/portfolio` — Ringkasan (harga lokal)\n"
+            "`/portfolio refresh` — Refresh harga dulu\n"
+            "`/portfolio tambah <ticker> <harga> <qty> [tanggal]`\n"
+            "`/portfolio jual <id> <harga> [tanggal]`"
+        )
+        return
+
+    msg = await update.message.reply_text("💰 Menghitung portfolio...")
+    try:
+        summary = await asyncio.to_thread(fin.portfolio_tracker, CONFIG, sub == "refresh")
+        await _edit_or_send(update, msg, stock_fmt.format_portfolio(summary))
+    except Exception as e:
+        log_error("portfolio", e)
+        await _edit_or_send(update, msg, f"❌ Gagal portfolio: {e}")
+
+
+async def cmd_reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id if update.effective_chat else OWNER_ID
+    chat_mod.reset_history(CONFIG, chat_id)
+    await update.message.reply_text("🧹 Riwayat chat direset.")
+
+
 async def git_poll_job(context: ContextTypes.DEFAULT_TYPE):
     """Job periodik: periksa perubahan git (hanya log, tidak kirim ke Telegram)."""
     try:
@@ -1042,24 +1424,25 @@ def build_application() -> Application:
     """Bangun dan konfigurasi aplikasi Telegram bot."""
     app = Application.builder().token(TOKEN).build()
 
-    app.add_handler(CommandHandler("start", start, filters=owner_filter))
-    app.add_handler(CommandHandler("help", help_cmd, filters=owner_filter))
-    app.add_handler(CommandHandler("clone", cmd_clone, filters=owner_filter))
-    app.add_handler(CommandHandler("scan", cmd_scan, filters=owner_filter))
-    app.add_handler(CommandHandler("status", cmd_status, filters=owner_filter))
-    app.add_handler(CommandHandler("whats_new", cmd_whats_new, filters=owner_filter))
-    app.add_handler(CommandHandler("models", cmd_models, filters=owner_filter))
-    app.add_handler(CommandHandler("model", cmd_model, filters=owner_filter))
-    app.add_handler(CommandHandler("variant", cmd_variant, filters=owner_filter))
-    app.add_handler(CommandHandler("prompt_on", cmd_prompt_on, filters=owner_filter))
-    app.add_handler(CommandHandler("prompt_off", cmd_prompt_off, filters=owner_filter))
-    app.add_handler(CommandHandler("bot_stats", cmd_bot_stats, filters=owner_filter))
-    app.add_handler(CommandHandler("saham", cmd_saham, filters=owner_filter))
-    app.add_handler(CommandHandler("sinyal", cmd_sinyal, filters=owner_filter))
-    app.add_handler(CommandHandler("pantau", cmd_pantau, filters=owner_filter))
-    app.add_handler(CommandHandler("berita", cmd_berita, filters=owner_filter))
-    app.add_handler(CommandHandler("update", cmd_update, filters=owner_filter))
-    app.add_handler(CommandHandler("corpact", cmd_corpact, filters=owner_filter))
+    commands = {
+        "start": start, "help": help_cmd, "clone": cmd_clone, "scan": cmd_scan,
+        "status": cmd_status, "whats_new": cmd_whats_new, "models": cmd_models,
+        "model": cmd_model, "variant": cmd_variant, "prompt_on": cmd_prompt_on,
+        "prompt_off": cmd_prompt_off, "bot_stats": cmd_bot_stats, "saham": cmd_saham,
+        "sinyal": cmd_sinyal, "pantau": cmd_pantau, "berita": cmd_berita,
+        "update": cmd_update, "corpact": cmd_corpact,
+        # Financial Intelligence Agent
+        "riset": cmd_riset, "fundamental": cmd_fundamental, "earnings": cmd_earnings,
+        "sentimen": cmd_sentimen, "insider": cmd_insider, "kalender": cmd_kalender,
+        "morning": cmd_morning, "portfolio": cmd_portfolio, "reset": cmd_reset,
+        # Server ops
+        "health": cmd_health, "docker": cmd_docker, "logs": cmd_logs,
+        "services": cmd_services, "ssl": cmd_ssl, "uptime": cmd_uptime,
+        "security": cmd_security,
+    }
+    for name, handler in commands.items():
+        app.add_handler(CommandHandler(name, handler, filters=owner_filter))
+
     app.add_handler(MessageHandler(filters.TEXT & owner_filter & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.VOICE & owner_filter, handle_voice))
     app.add_error_handler(error_handler)
@@ -1068,8 +1451,30 @@ def build_application() -> Application:
     app.job_queue.run_repeating(git_poll_job, interval=interval, first=30)
     app.job_queue.run_repeating(gc_job, interval=600, first=300)
 
-    stock_cfg = CONFIG.get("stock", {})
-    if stock_cfg.get("morning_call", {}).get("enabled", True):
-        app.job_queue.run_daily(morning_call_job, time=time(1, 0))
+    tz = get_timezone(CONFIG)
+
+    morning_cfg = CONFIG.get("stock", {}).get("morning_call", {})
+    if morning_cfg.get("enabled", True):
+        app.job_queue.run_daily(
+            morning_call_job,
+            time=time(int(morning_cfg.get("hour", 8)), int(morning_cfg.get("minute", 0)), tzinfo=tz),
+        )
+
+    nightly_cfg = CONFIG.get("stock", {}).get("nightly", {})
+    if nightly_cfg.get("enabled", True):
+        app.job_queue.run_repeating(nightly_scrape_job, interval=900, first=20)
+
+    alert_cfg = CONFIG.get("stock", {}).get("alert_check", {})
+    if alert_cfg.get("enabled", True):
+        app.job_queue.run_repeating(
+            alert_check_job, interval=int(alert_cfg.get("interval_minutes", 60)) * 60, first=120,
+        )
+
+    sec_cfg = CONFIG.get("security", {})
+    if sec_cfg.get("enabled", True):
+        app.job_queue.run_daily(
+            weekly_security_job,
+            time=time(int(sec_cfg.get("hour", 7)), int(sec_cfg.get("minute", 0)), tzinfo=tz),
+        )
 
     return app

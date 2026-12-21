@@ -5,8 +5,6 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-import yfinance as yf
-
 import stock_db as db
 
 logger = logging.getLogger(__name__)
@@ -50,6 +48,7 @@ def _with_suffix(ticker: str) -> str:
 
 def fetch_price_history(ticker: str, period: str = "1y") -> Optional[list[dict]]:
     try:
+        import yfinance as yf
         stock = yf.Ticker(_with_suffix(ticker))
         df = stock.history(period=period)
         if df.empty:
@@ -75,6 +74,7 @@ def fetch_price_history(ticker: str, period: str = "1y") -> Optional[list[dict]]
 
 def fetch_current_price(ticker: str) -> Optional[float]:
     try:
+        import yfinance as yf
         stock = yf.Ticker(_with_suffix(ticker))
         info = stock.fast_info
         price = info.get("lastPrice") or info.get("regularMarketPrice")
@@ -91,12 +91,14 @@ def fetch_current_price(ticker: str) -> Optional[float]:
 
 def fetch_info(ticker: str) -> dict:
     try:
+        import yfinance as yf
         stock = yf.Ticker(_with_suffix(ticker))
         info = stock.info
         return {
             "name": info.get("shortName") or info.get("longName", ticker),
             "sector": info.get("sector", "N/A"),
             "industry": info.get("industry", "N/A"),
+            "profile": info.get("longBusinessSummary"),
             "market_cap": info.get("marketCap"),
             "pe_ratio": info.get("trailingPE"),
             "pb_ratio": info.get("priceToBook"),

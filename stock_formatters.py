@@ -102,10 +102,11 @@ def format_portfolio(summary: dict) -> str:
         lines.append("|--------|-----|-----|-------|-----|---|")
         for p in summary["open_positions"]:
             emoji = "🟢" if p["pnl"] >= 0 else "🔴"
+            pnl_pct = f"{p['pnl_pct']:+.1f}%" if p.get("pnl_pct") is not None else "N/A"
             lines.append(
                 f"| {emoji} *{p['ticker']}* | {p['qty']} | {p['avg_price']:,.0f} "
                 f"| {p['current_price']:,.0f} "
-                f"| {p['pnl']:+,.0f} | {p['pnl_pct']:+.1f}% |"
+                f"| {p['pnl']:+,.0f} | {pnl_pct} |"
             )
     else:
         lines.append("_Tidak ada posisi terbuka_")

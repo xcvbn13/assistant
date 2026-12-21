@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 from typing import Optional
 from xml.etree import ElementTree
 
-import feedparser
+try:
+    import feedparser
+except ImportError:
+    feedparser = None
 from lxml import html
 
 import stock_db as db
@@ -55,6 +58,9 @@ USER_AGENT = (
 
 
 def fetch_rss(config: dict, limit_per_feed: int = 10):
+    if feedparser is None:
+        logger.warning("feedparser belum terinstal; RSS dilewati")
+        return 0
     conn = db.get_connection(config)
     total = 0
     for feed_info in RSS_FEEDS:

@@ -76,6 +76,10 @@ def main():
     logger.info("Owner ID: %d", config["bot"]["owner_id"])
     logger.info("Model LLM: %s", config["llm"]["model"])
     logger.info("Poll interval: %d menit", config["git"]["poll_interval_minutes"])
+    logger.info("Timezone: %s", config.get("assistant", {}).get("timezone", "Asia/Jakarta"))
+
+    import stock_db
+    stock_db.init_db(config)
 
     app = build_application()
 
