@@ -18,7 +18,7 @@ from assistant.bot.helpers import (
 from assistant.dev.git import (
     extract_branch_from_message, extract_url_from_message, is_clone_request,
 )
-from assistant.dev.thinker import correct_transcription, think
+from assistant.dev.thinker import correct_transcription
 
 logger = logging.getLogger(__name__)
 
@@ -31,38 +31,6 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(HELP_TEXT)
 
 
-async def process_and_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, task: str):
-    """Proses task, kirim balasan."""
-    cfg = get_config(context)
-    status_msg = await update.message.reply_text("⏳ Menganalisis tugas Anda...")
-
-    try:
-        summary, plan_path = await asyncio.to_thread(think, task, cfg)
-    except Exception as e:
-        log_error(cfg, "process_task", e)
-        await status_msg.edit_text(f"❌ Gagal memproses tugas:\n```\n{e}\n```")
-        return
-
-    if plan_path is None:
-        await status_msg.edit_text(summary)
-        log_message(cfg, update, task=task, response=summary, plan_path=None)
-        return
-
-    await status_msg.edit_text(summary)
-
-    try:
-        await update.message.reply_document(
-            document=open(plan_path, "rb"),
-            filename=plan_path.name,
-            caption="📄 Rencana implementasi",
-        )
-    except Exception as e:
-        log_error(cfg, "send_document", e)
-        await update.message.reply_text(f"📄 Rencana disimpan di: `{plan_path}`")
-
-    log_message(cfg, update, task=task, response=summary, plan_path=str(plan_path))
-
-
 async def chat_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str):
     cfg = get_config(context)
     status_msg = await update.message.reply_text("💬 Berpikir...")
@@ -71,16 +39,15 @@ async def chat_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, text: st
         reply = await asyncio.to_thread(chat_memory.chat_reply, cfg, chat_id, text)
     except Exception as e:
         log_error(cfg, "chat", e)
-        reply = None
-    if reply:
-        await _send_long(update, reply, status_msg)
-        log_message(cfg, update, task=text, response=reply)
+        model = cfg.get("llm", {}).get("model", "?")
+        await status_msg.edit_text(
+            f"❌ Gagal memanggil AI: {e}\n\n"
+            f"Model: `{model}`\n"
+            f"Cek `.env` (`LLM_MODEL`) dan `docker compose run --rm assistant opencode models`."
+        )
         return
-    try:
-        await status_msg.edit_text("⏳ Memproses sebagai tugas...")
-    except Exception:
-        pass
-    await process_and_reply(update, context, text)
+    await _send_long(update, reply, status_msg)
+    log_message(cfg, update, task=text, response=reply)
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):

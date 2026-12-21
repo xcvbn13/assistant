@@ -337,13 +337,13 @@ Item:
 {items}"""
 
 
-def _clean_with_ai(rows: list[dict], timeout: int = 120) -> Optional[dict[int, dict]]:
+def _clean_with_ai(rows: list[dict], model: Optional[str] = None, timeout: int = 120) -> Optional[dict[int, dict]]:
     lines = []
     for r in rows[:30]:
         content = (r.get("content") or "")[:260].replace("\n", " ")
         lines.append(f'id={r["id"]} | ticker={r.get("ticker") or ""} | {r.get("title")} | {content}')
     prompt = CLEAN_PROMPT.format(items="\n".join(lines))
-    raw = ai_analysis._run_opencode(prompt, timeout=timeout)
+    raw = ai_analysis._run_opencode(prompt, model=model, timeout=timeout)
     if not raw:
         return None
     text = raw.strip()
@@ -377,7 +377,7 @@ def clean_raw_batch(config: dict, limit: int = 15) -> dict:
         use_ai = config.get("stock", {}).get("nightly", {}).get("ai_clean", True)
         if use_ai and rows:
             try:
-                ai_results = _clean_with_ai(rows)
+                ai_results = _clean_with_ai(rows, model=config.get("stock", {}).get("flash_model") or config.get("llm", {}).get("model"))
             except Exception as exc:
                 logger.warning("AI clean gagal: %s", exc)
             if ai_results:

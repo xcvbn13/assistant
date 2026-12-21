@@ -142,6 +142,13 @@ def main():
         assert ticker_store.remove_ticker(cfg, "ZZZZ")
         assert "ZZZZ" not in ticker_store.list_tickers(cfg)
 
+        # OpenCode error JSON di stdout harus terbaca, bukan "Unknown"
+        from assistant.ai import build_model, extract_error, parse_events
+        assert extract_error('{"type":"error","error":{"message":"Model unavailable: x"}}', '') == 'Model unavailable: x'
+        assert parse_events('{"type":"text","part":{"type":"text","text":"Halo."}}\n') == 'Halo.'
+        assert build_model("my-9router/tier-desil-5", "high") == "my-9router/tier-desil-5#high"
+        assert build_model("my-9router/tier-desil-5", "default") == "my-9router/tier-desil-5"
+
         # Filter owner harus bisa dikombinasikan dengan filter built-in PTB.
         try:
             from telegram.ext import filters

@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 
-from assistant.ai import run_opencode
+from assistant.ai import resolve_llm_model, run_opencode_detail
 
 logger = logging.getLogger(__name__)
 
@@ -61,14 +61,14 @@ def build_prompt(config: dict, chat_id: int | str, text: str) -> str:
     return "\n".join(lines)
 
 
-def chat_reply(config: dict, chat_id: int | str, text: str) -> str | None:
-    """Balas pesan bebas lewat OpenCode + MCP; None jika OpenCode gagal."""
-    model = config.get("llm", {}).get("model", "opencode-go/deepseek-v4-flash")
+def chat_reply(config: dict, chat_id: int | str, text: str) -> str:
+    """Balas pesan bebas lewat OpenCode + MCP; raise RuntimeError jika gagal."""
+    model = resolve_llm_model(config)
     timeout = int(config.get("llm", {}).get("timeout_seconds", 900))
     prompt = build_prompt(config, chat_id, text)
-    reply = run_opencode(prompt, model=model, timeout=min(timeout, 300), auto=True)
+    reply, error = run_opencode_detail(prompt, model=model, timeout=min(timeout, 300), auto=True)
     if not reply:
-        return None
+        raise RuntimeError(error or "OpenCode tidak memberi jawaban")
 
     data = _load_all(config)
     key = str(chat_id)

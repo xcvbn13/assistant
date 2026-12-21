@@ -78,7 +78,7 @@ git:
   bot_branch: "bot-assistant"
 
 llm:
-  model: "opencode-go/deepseek-v4-flash"
+  model: "my-9router/tier-desil-5"
   variant: "high"
   timeout_seconds: 900
   cost_limit: 5.0
@@ -93,8 +93,8 @@ stt:
 
 stock:
   db_path: "/mnt/koleksi-si-laki-laki/stock-data/stock.db"
-  flash_model: "opencode-go/deepseek-v4-flash"
-  pro_model: "opencode-go/deepseek-v4-pro"
+  flash_model: "my-9router/tier-desil-5"
+  pro_model: "my-9router/tier-desil-5"
   timeout_seconds: 360
   morning_call:
     enabled: true

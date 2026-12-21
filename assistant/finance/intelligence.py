@@ -347,7 +347,7 @@ def investment_research(config: dict, ticker: str, use_ai: bool = True) -> dict:
                 news_total=sent.get("total"), earnings=earnings_txt, insider=insider_txt,
                 updated=(fund.get("company") or {}).get("updated_at") or "-",
             )
-            analysis_text = ai_analysis._run_opencode(prompt, timeout=120) or ""
+            analysis_text = ai_analysis._run_opencode(prompt, model=config.get("stock", {}).get("flash_model"), timeout=120) or ""
         except Exception as exc:
             logger.warning("research AI %s: %s", ticker, exc)
 
@@ -396,7 +396,7 @@ def morning_advice(config: dict, use_ai: bool = True) -> dict:
         try:
             ai_text = ai_analysis._run_opencode(
                 MORNING_PROMPT.format(date=now.strftime("%Y-%m-%d"), rows="\n".join(rows)),
-                timeout=90,
+                model=config.get("stock", {}).get("flash_model"), timeout=90,
             ) or ""
         except Exception as exc:
             logger.warning("morning AI: %s", exc)

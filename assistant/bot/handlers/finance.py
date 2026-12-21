@@ -67,7 +67,8 @@ async def cmd_saham(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         ai_result = ai_analysis.analyze_stock(
             ticker, analysis["indicators"], analysis["signals"],
-            analysis["score"], info, news_list, use_pro=use_pro
+            analysis["score"], info, news_list, use_pro=use_pro,
+            model=cfg["stock"].get("pro_model" if use_pro else "flash_model"),
         )
     except Exception as e:
         log_error(cfg, "saham_ai", e)
@@ -103,7 +104,7 @@ async def cmd_sinyal(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await status_msg.edit_text(table)
 
         await update.message.reply_text(f"🤖 AI screening \\({label}\\)...")
-        ai_result = ai_analysis.screen_with_ai(results[:20], use_pro=use_pro)
+        ai_result = ai_analysis.screen_with_ai(results[:20], use_pro=use_pro, model=cfg["stock"].get("pro_model" if use_pro else "flash_model"))
         if ai_result:
             await update.message.reply_text(f"🤖 *AI Pick:*\n\n{ai_result[:4000]}")
         else:
@@ -335,7 +336,7 @@ async def cmd_corpact(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     ticker=ca["ticker"], category=ca["category"],
                     title=ca["title"], key_info=key_info or "-",
                 )
-                result = ai_analysis._run_opencode(prompt, model="opencode-go/deepseek-v4-flash", timeout=60)
+                result = ai_analysis._run_opencode(prompt, model=cfg["stock"].get("flash_model"), timeout=60)
                 if result:
                     await update.message.reply_text(
                         f"🤖 *{ca['ticker']} \\[{ca['category']}\\]*\n\n{result[:1500]}"

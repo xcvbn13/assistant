@@ -5,8 +5,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-FLASH_MODEL = "opencode-go/deepseek-v4-flash"
-PRO_MODEL = "opencode-go/deepseek-v4-pro"
+DEFAULT_MODEL = "my-9router/tier-desil-5"
 
 STOCK_ANALYSIS_PROMPT = """Anda adalah AI Analyst profesional untuk pasar saham Indonesia (IDX).
 
@@ -179,25 +178,28 @@ def _build_analysis_prompt(ticker: str, indicators: dict, signals: list[dict],
     )
 
 
-def _run_opencode(prompt: str, model: str = FLASH_MODEL,
+def _resolve_model(model: Optional[str]) -> str:
+    from assistant.ai import resolve_llm_model
+    return model or resolve_llm_model()
+
+
+def _run_opencode(prompt: str, model: Optional[str] = None,
                   variant: Optional[str] = None,
                   timeout: int = 120) -> Optional[str]:
-    from assistant.ai import run_opencode
-    if variant and "#" not in model:
-        model = f"{model}#{variant}"
-    return run_opencode(prompt, model=model, timeout=timeout)
+    from assistant.ai import build_model, run_opencode
+    return run_opencode(prompt, model=build_model(_resolve_model(model), variant), timeout=timeout)
 
 
 def analyze_stock(ticker: str, indicators: dict, signals: list[dict],
                   score: dict, info: dict, news: list[dict],
-                  use_pro: bool = False) -> Optional[str]:
+                  use_pro: bool = False, model: Optional[str] = None) -> Optional[str]:
     prompt = _build_analysis_prompt(ticker, indicators, signals, score, info, news)
-    model = PRO_MODEL if use_pro else FLASH_MODEL
     timeout = 180 if use_pro else 120
     return _run_opencode(prompt, model=model, timeout=timeout)
 
 
-def screen_with_ai(screen_results: list[dict], use_pro: bool = False) -> Optional[str]:
+def screen_with_ai(screen_results: list[dict], use_pro: bool = False,
+                   model: Optional[str] = None) -> Optional[str]:
     if not screen_results:
         return None
     lines = []
@@ -207,18 +209,16 @@ def screen_with_ai(screen_results: list[dict], use_pro: bool = False) -> Optiona
         line += f"Sinyal: {r['buy_signals']}B/{r['sell_signals']}S"
         lines.append(line)
     prompt = SCREEN_PROMPT.format(screen_results="\n".join(lines))
-    model = PRO_MODEL if use_pro else FLASH_MODEL
     timeout = 180 if use_pro else 120
     return _run_opencode(prompt, model=model, timeout=timeout)
 
 
 def generate_daily_digest(news: list[dict], market_summary: str,
-                          use_pro: bool = False) -> Optional[str]:
+                          use_pro: bool = False, model: Optional[str] = None) -> Optional[str]:
     news_text = "\n".join(
         f"- [{n.get('source', '')}] {n.get('title', '')}"
         for n in (news or [])[:20]
     )
     prompt = NEWS_DIGEST_PROMPT.format(news_text=news_text, market_summary=market_summary)
-    model = PRO_MODEL if use_pro else FLASH_MODEL
     timeout = 180 if use_pro else 120
     return _run_opencode(prompt, model=model, timeout=timeout)

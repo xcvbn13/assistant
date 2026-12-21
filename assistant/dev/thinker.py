@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from assistant.ai import OPENCODE
+from assistant.ai import OPENCODE, build_model, extract_error
 
 logger = logging.getLogger(__name__)
 
@@ -194,15 +194,14 @@ Teks asli: {text}"""
 
 
 def correct_transcription(text: str, config: dict) -> str:
+    model = build_model(config["llm"]["model"], config["llm"].get("variant"))
     cmd = [
         OPENCODE,
         "run",
         "-m",
-        config["llm"]["model"],
+        model,
+        CORRECT_PROMPT.format(text=text),
     ]
-    if config["llm"].get("variant"):
-        cmd += ["--variant", config["llm"]["variant"]]
-    cmd.append(CORRECT_PROMPT.format(text=text))
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -226,17 +225,16 @@ def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
     prompt = PROMPT_TEMPLATE.format(knowledge_context=knowledge_context, task=task)
 
     try:
+        model = build_model(config["llm"]["model"], config["llm"].get("variant"))
         cmd = [
             OPENCODE,
             "run",
             "-m",
-            config["llm"]["model"],
+            model,
             "--format",
             "json",
+            prompt,
         ]
-        if config["llm"].get("variant"):
-            cmd += ["--variant", config["llm"]["variant"]]
-        cmd.append(prompt)
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -252,7 +250,7 @@ def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
         return ("❌ opencode CLI tidak ditemukan. Pastikan opencode sudah terinstal.", None)
 
     if result.returncode != 0:
-        err = result.stderr[-500:] if result.stderr else "Unknown error"
+        err = extract_error(result.stdout, result.stderr)
         return (f"❌ Error opencode:\n```\n{err}\n```", None)
 
     plan = extract_plan(result.stdout)

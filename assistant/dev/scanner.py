@@ -8,7 +8,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant.ai import OPENCODE
+from assistant.ai import OPENCODE, build_model
 
 logger = logging.getLogger(__name__)
 
@@ -338,12 +338,10 @@ def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, con
         prompt = build_scan_prompt(project_name, project_path, groups, knowledge_dir)
 
     try:
-        cmd = [OPENCODE, "run", "-m", config["llm"]["model"],
+        model = build_model(config["llm"]["model"], config["llm"].get("variant"))
+        cmd = [OPENCODE, "run", "-m", model,
                "--format", "json", "--dangerously-skip-permissions",
-               "--dir", str(project_path)]
-        if config["llm"].get("variant"):
-            cmd += ["--variant", config["llm"]["variant"]]
-        cmd.append(prompt)
+               "--dir", str(project_path), prompt]
         result = subprocess.run(
             cmd,
             capture_output=True, text=True,

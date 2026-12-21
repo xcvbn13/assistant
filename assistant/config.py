@@ -92,6 +92,8 @@ def load_config() -> dict:
     config["llm"]["cost_limit"] = float(os.getenv("LLM_COST_LIMIT", config["llm"].get("cost_limit", 5.0)))
     config["llm"]["timeout_seconds"] = _env_int("LLM_TIMEOUT_SECONDS", config["llm"].get("timeout_seconds", 900))
 
+    config["stock"]["flash_model"] = os.getenv("STOCK_FLASH_MODEL", config["llm"]["model"])
+    config["stock"]["pro_model"] = os.getenv("STOCK_PRO_MODEL", config["llm"]["model"])
     config["stock"]["db_path"] = os.getenv("STOCK_DB_PATH", config["stock"].get("db_path", "~/assistant/stock.db"))
 
     assistant_cfg = config.setdefault("assistant", {})
