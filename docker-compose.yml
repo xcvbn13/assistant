@@ -7,7 +7,6 @@ services:
     container_name: linux-assistant
     hostname: ${HOSTNAME:-linux-assistant}
     restart: unless-stopped
-    init: true
     env_file:
       - .env
     environment:

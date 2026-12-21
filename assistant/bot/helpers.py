@@ -17,6 +17,7 @@ class OwnerFilter(filters.UpdateFilter):
     """Filter: hanya pemilik bot yang bisa berinteraksi."""
 
     def __init__(self, owner_id: int):
+        super().__init__()
         self.owner_id = owner_id
 
     def filter(self, update: Update) -> bool:

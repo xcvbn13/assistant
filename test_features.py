@@ -126,6 +126,15 @@ def main():
         assert not call["result"]["isError"]
         assert "hostname" in call["result"]["content"][0]["text"]
 
+        # Filter owner harus bisa dikombinasikan dengan filter built-in PTB.
+        try:
+            from telegram.ext import filters
+            from assistant.bot.helpers import OwnerFilter
+            combined = filters.TEXT & OwnerFilter(1) & ~filters.COMMAND
+            assert combined is not None
+        except ImportError:
+            pass  # host dev tanpa dependency telegram; diuji di image Docker
+
     print("ALL TESTS PASSED")
 
 
