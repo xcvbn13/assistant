@@ -93,9 +93,10 @@ Variabel penting lain:
 | `ALERT_CHECK_ENABLED` / `_INTERVAL_MINUTES` | `true` / `60` | Cek watchlist alert |
 | `SECURITY_REPORT_ENABLED` | `true` | Laporan keamanan mingguan |
 | `SECURITY_REPORT_DAY` / `_HOUR` / `_MINUTE` | `sunday` / `7` / `0` | Jadwal laporan |
-| `SSL_DOMAINS` | kosong | Domain SSL monitor, pisah koma |
-| `MONITOR_SERVICES` | `assistant,ssh,docker` | Service systemd dipantau |
-| `UPTIME_URLS` | kosong | URL HTTP dicek uptime |
+| `DOCKER_ENABLED` | `true` | Docker Manager |
+| `MONITOR_SERVICES` | `assistant,ssh,docker` | Service host dipantau (butuh akses systemd host) |
+| `SSL_DOMAINS` | kosong (opsional) | Cek sertifikat domain, bukan syarat monitoring server |
+| `UPTIME_URLS` | kosong (opsional) | Cek HTTP URL eksternal |
 | `LLM_MODEL` | dari `config.yaml` | Model OpenCode |
 
 Token Telegram dari `@BotFather`, owner ID dari `@userinfobot`.
@@ -164,7 +165,7 @@ docker compose run --rm --entrypoint bash assistant -c "python3 test_features.py
 - Image memakai system Python (tanpa venv), sudah berisi `ffmpeg`, Docker CLI, dan OpenCode CLI.
 - Data persisten ada di `./data` (SQLite, logs, plans, knowledge, repos); `config.yaml` di-mount dari host agar perubahan `/model` tersimpan.
 - Docker socket host di-mount ke container untuk fitur Docker Manager.
-- `/var/log` host di-mount read-only untuk log analyzer dan laporan keamanan (`auth.log`, `btmp`); user container berjalan sebagai root agar bisa membaca log tersebut.
+- Monitoring server membaca resource host lewat mount read-only `/:/host`, `/proc:/host/proc`, `/sys:/host/sys`, dan `/var/log:/var/log:ro`; laporan keamanan mingguan dan `/security` dikirim/diminta lewat Telegram tanpa butuh domain. Container berjalan sebagai root agar bisa membaca log host dan Docker socket.
 - Config/auth OpenCode host di-mount ke `/root/.config/opencode` dan `/root/.local/share/opencode`.
 - SSH key host di-mount read-only ke `/root/.ssh` untuk fitur `/clone`.
 - Service monitor systemd mungkin terbatas di dalam container (tidak ada akses systemd host).

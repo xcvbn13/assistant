@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     image: linux-assistant:latest
     container_name: linux-assistant
+    hostname: ${HOSTNAME:-linux-assistant}
     restart: unless-stopped
     init: true
     env_file:
@@ -16,11 +17,18 @@ services:
       ASSISTANT_KNOWLEDGE_DIR: /data/knowledge
       ASSISTANT_REPOS_DIR: /data/repos
       STOCK_DB_PATH: /data/stock.db
+      HOST_ROOT: /host
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
     volumes:
       - ./data:/data
       - ./config.yaml:/app/config.yaml
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Akses read-only ke host untuk monitoring server (health, disk, log, security)
+      - /:/host:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
       - /var/log:/var/log:ro
+      - /var/run/docker.sock:/var/run/docker.sock
       # OpenCode auth/provider config dari host
       - ${HOME}/.config/opencode:/root/.config/opencode
       - ${HOME}/.local/share/opencode:/root/.local/share/opencode

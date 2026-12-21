@@ -10,7 +10,7 @@ ARG TARGETARCH=amd64
 ARG DOCKER_CLI_VERSION=27.5.1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        bash ca-certificates curl ffmpeg git openssl tini \
+        bash ca-certificates curl ffmpeg git openssl tini util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # Docker CLI (untuk fitur Docker Manager lewat /var/run/docker.sock)

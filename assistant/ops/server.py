@@ -40,10 +40,92 @@ def _valid_name(value: str, what: str = "nama") -> str:
 
 # ── Server health ─────────────────────────────────────────────────────────────
 
+_PSEUDO_FS = {
+    "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup", "cgroup2",
+    "pstore", "securityfs", "debugfs", "tracefs", "configfs", "fusectl",
+    "mqueue", "hugetlbfs", "autofs", "nsfs", "squashfs", "ramfs", "rpc_pipefs",
+    "binfmt_misc", "efivarfs", "bpf", "overlay",
+}
+
+
+def _host_disks(root: Path, proc: Path) -> list[dict]:
+    disks: list[dict] = []
+    seen_devices: set[str] = set()
+    # PID 1 di /host/proc = host init (menunjukkan mount namespace host, bukan container).
+    mounts_file = proc / "1/mounts"
+    if not mounts_file.exists():
+        mounts_file = proc / "mounts"
+    try:
+        lines = mounts_file.read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        device, mountpoint, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
+        if fstype in _PSEUDO_FS or not device.startswith("/dev/"):
+            continue
+        if mountpoint.startswith(("/snap/", "/var/lib/docker/", "/run/")):
+            continue
+        if device in seen_devices:
+            continue
+        mapped = root if mountpoint == "/" else root / mountpoint.lstrip("/")
+        if not mapped.is_dir():
+            continue
+        try:
+            st = os.statvfs(mapped)
+        except OSError:
+            continue
+        total = st.f_blocks * st.f_frsize
+        if total <= 0:
+            continue
+        free = st.f_bavail * st.f_frsize
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
+        denom = used + free
+        seen_devices.add(device)
+        disks.append({
+            "mount": mountpoint, "device": device, "fstype": fstype,
+            "total": total, "used": used, "free": free,
+            "percent": round(used / denom * 100, 1) if denom else None,
+        })
+    if not disks:
+        try:
+            usage = shutil.disk_usage(root)
+            disks.append({
+                "mount": "/", "device": "/", "fstype": "root",
+                "total": usage.total, "used": usage.used, "free": usage.free,
+                "percent": round(usage.used / usage.total * 100, 1) if usage.total else None,
+            })
+        except OSError:
+            pass
+    return disks[:20]
+
+
+def _read_meminfo(proc: Path) -> dict:
+    meminfo = {}
+    try:
+        for line in (proc / "meminfo").read_text().splitlines():
+            key, val = line.split(":", 1)
+            meminfo[key] = int(val.strip().split()[0]) * 1024
+    except Exception:
+        pass
+    return meminfo
+
+
 def server_health() -> dict:
-    data: dict = {"hostname": socket.gethostname(), "timestamp": datetime.now(timezone.utc).astimezone().isoformat()}
+    from assistant.ops.host import host_hostname, host_proc, host_root, host_sys
+
+    root, proc, sys_dir = host_root(), host_proc(), host_sys()
+    data: dict = {
+        "hostname": host_hostname(),
+        "timestamp": datetime.now(timezone.utc).astimezone().isoformat(),
+        "source": "host" if root != Path("/") else "local",
+    }
     try:
         import psutil
+        if (proc / "stat").exists():
+            psutil.PROCFS_PATH = str(proc)
         data["cpu_percent"] = psutil.cpu_percent(interval=0.2)
         data["cpu_count"] = psutil.cpu_count(logical=True)
         mem = psutil.virtual_memory()
@@ -53,63 +135,36 @@ def server_health() -> dict:
         }
         swap = psutil.swap_memory()
         data["swap"] = {"total": swap.total, "used": swap.used, "percent": swap.percent}
-        disks = []
-        for part in psutil.disk_partitions(all=False):
-            try:
-                usage = psutil.disk_usage(part.mountpoint)
-                disks.append({
-                    "mount": part.mountpoint, "device": part.device, "fstype": part.fstype,
-                    "total": usage.total, "used": usage.used, "free": usage.free,
-                    "percent": usage.percent,
-                })
-            except OSError:
-                continue
-        data["disks"] = disks
-        data["uptime_seconds"] = max(0, time.time() - psutil.boot_time())
-        data["boot_time"] = datetime.fromtimestamp(psutil.boot_time(), timezone.utc).astimezone().isoformat()
+        data["disks"] = _host_disks(root, proc)
+        boot_ts = psutil.boot_time()
+        data["uptime_seconds"] = max(0, time.time() - boot_ts)
+        data["boot_time"] = datetime.fromtimestamp(boot_ts, timezone.utc).astimezone().isoformat()
         data["process_count"] = len(psutil.pids())
     except ImportError:
-        # Fallback stdlib tanpa psutil.
         load = os.getloadavg() if hasattr(os, "getloadavg") else (0.0, 0.0, 0.0)
         data["load_avg"] = list(load)
         data["cpu_count"] = os.cpu_count() or 1
         data["cpu_percent"] = round(min(100.0, load[0] / data["cpu_count"] * 100), 1) if hasattr(os, "getloadavg") else None
-        meminfo = {}
-        try:
-            for line in Path("/proc/meminfo").read_text().splitlines():
-                key, val = line.split(":", 1)
-                meminfo[key] = int(val.strip().split()[0]) * 1024
-        except Exception:
-            pass
+        meminfo = _read_meminfo(proc)
         total = meminfo.get("MemTotal", 0)
         avail = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
         data["memory"] = {
             "total": total, "used": total - avail, "available": avail,
             "percent": round((total - avail) / total * 100, 1) if total else None,
         }
+        data["disks"] = _host_disks(root, proc)
         try:
-            usage = shutil.disk_usage("/")
-            data["disks"] = [{
-                "mount": "/", "device": "/", "fstype": "root",
-                "total": usage.total, "used": usage.used, "free": usage.free,
-                "percent": round(usage.used / usage.total * 100, 1) if usage.total else None,
-            }]
-        except OSError:
-            data["disks"] = []
-        try:
-            stat = Path("/proc/uptime").read_text().split()[0]
-            data["uptime_seconds"] = float(stat)
+            data["uptime_seconds"] = float((proc / "uptime").read_text().split()[0])
         except Exception:
             pass
 
     try:
-        loads = os.getloadavg()
-        data["load_avg"] = [round(x, 2) for x in loads]
+        data["load_avg"] = [round(x, 2) for x in os.getloadavg()]
     except (OSError, AttributeError):
         data["load_avg"] = None
 
     temps = []
-    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")):
+    for zone in sorted((sys_dir / "class/thermal").glob("thermal_zone*/temp")):
         try:
             temps.append(round(int(zone.read_text().strip()) / 1000.0, 1))
         except (OSError, ValueError):
@@ -117,12 +172,6 @@ def server_health() -> dict:
     if temps:
         data["temperature_c"] = temps
     return data
-
-
-
-
-
-
 
 
 # ── Docker manager ────────────────────────────────────────────────────────────

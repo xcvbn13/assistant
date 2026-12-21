@@ -5,11 +5,12 @@ import io
 import logging
 import re
 import shutil
-import socket
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
+
+from assistant.ops.host import host_hostname, host_log_dir
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +38,12 @@ def _day_key(line: str, now: datetime) -> str:
 def _iter_log_lines(days: int, now: datetime, warnings: list[str]):
     """Baca auth.log/secure (termasuk rotasi .gz); fallback journalctl."""
     candidates: list[Path] = []
-    for base in ("/var/log/auth.log", "/var/log/secure"):
-        p = Path(base)
+    log_dir = host_log_dir()
+    for name in ("auth.log", "secure"):
+        p = log_dir / name
         if p.exists():
             candidates.append(p)
-        for rotated in sorted(p.parent.glob(p.name + "*")):
+        for rotated in sorted(log_dir.glob(p.name + "*")):
             if rotated not in candidates and rotated.is_file():
                 candidates.append(rotated)
     cutoff = now - timedelta(days=days)
@@ -87,8 +89,9 @@ def _iter_log_lines(days: int, now: datetime, warnings: list[str]):
 
 
 def _count_btmp(warnings: list[str]) -> tuple[int, list[str]]:
-    paths = [Path("/var/log/btmp")]
-    paths += sorted(Path("/var/log").glob("btmp.*"))
+    log_dir = host_log_dir()
+    paths = [log_dir / "btmp"]
+    paths += sorted(log_dir.glob("btmp.*"))
     total = 0
     details = []
     for path in paths:
@@ -172,7 +175,7 @@ def parse_security(days: int = 7, now: Optional[datetime] = None) -> dict:
     return {
         "generated_at": now.isoformat(),
         "days": days,
-        "hostname": socket.gethostname(),
+        "hostname": host_hostname(),
         "ssh_attempts": attempts,
         "failed_password": failed,
         "invalid_user": invalid,

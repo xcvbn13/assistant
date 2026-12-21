@@ -42,9 +42,10 @@ Variabel penting lain:
 | `NIGHTLY_AI_CLEAN` | `true` | Cleaning data mentah dengan AI |
 | `MORNING_CALL_ENABLED` / `_HOUR` / `_MINUTE` | `true` / `8` / `0` | Morning call |
 | `SECURITY_REPORT_DAY` / `_HOUR` / `_MINUTE` | `sunday` / `7` / `0` | Laporan keamanan mingguan |
-| `SSL_DOMAINS` | kosong | Domain SSL monitor, pisah koma |
-| `MONITOR_SERVICES` | `assistant,ssh,docker` | Service dipantau |
-| `UPTIME_URLS` | kosong | URL HTTP dicek uptime |
+| `MONITOR_SERVICES` | `assistant,ssh,docker` | Service host dipantau |
+| `DOCKER_ENABLED` | `true` | Docker Manager |
+| `SSL_DOMAINS` | kosong (opsional) | Bukan syarat monitoring server |
+| `UPTIME_URLS` | kosong (opsional) | Bukan syarat monitoring server |
 | `LLM_MODEL` | dari `config.yaml` | Model OpenCode |
 
 ## Langkah 3 — OpenCode auth/config
@@ -118,12 +119,15 @@ docker compose run --rm assistant bash -lc "opencode mcp list"
 | `./data:/data` | SQLite (`stock.db`), logs, plans, knowledge, repos |
 | `./config.yaml:/app/config.yaml` | Config yang bisa diubah `/model` dan `/variant` |
 | `/var/run/docker.sock:/var/run/docker.sock` | Docker Manager |
+| `/:/host:ro`, `/proc:/host/proc:ro`, `/sys:/host/sys:ro` | Monitoring resource host (CPU/RAM/disk/suhu/uptime) |
 | `/var/log:/var/log:ro` | Log analyzer + laporan keamanan (`auth.log`, `btmp`) |
 | `${HOME}/.config/opencode` | Config provider OpenCode |
 | `${HOME}/.local/share/opencode` | Auth/session OpenCode |
 | `${HOME}/.ssh:/root/.ssh:ro` | SSH key untuk `/clone` |
 
 Container berjalan sebagai root agar bisa membaca `/var/log/auth.log`, `/var/log/btmp`, dan Docker socket. Batasi akses host sesuai kebutuhan.
+
+Monitoring server (health, disk, log, laporan keamanan mingguan) mengacu ke server host tempat assistant di-install. Report dikirim otomatis ke Telegram dan bisa diminta lewat command Telegram (`/health`, `/security`, `/logs`). Domain/SSL dan URL check hanya opsional.
 
 Catatan:
 
