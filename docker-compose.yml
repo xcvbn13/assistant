@@ -1,0 +1,33 @@
+services:
+  assistant:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: linux-assistant:latest
+    container_name: linux-assistant
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      HOME: /root
+      ASSISTANT_LOGS_DIR: /data/logs
+      ASSISTANT_PLANS_DIR: /data/plans
+      ASSISTANT_KNOWLEDGE_DIR: /data/knowledge
+      ASSISTANT_REPOS_DIR: /data/repos
+      STOCK_DB_PATH: /data/stock.db
+    volumes:
+      - ./data:/data
+      - ./config.yaml:/app/config.yaml
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/log:/var/log:ro
+      # OpenCode auth/provider config dari host
+      - ${HOME}/.config/opencode:/root/.config/opencode
+      - ${HOME}/.local/share/opencode:/root/.local/share/opencode
+      # SSH key host untuk fitur /clone
+      - ${HOME}/.ssh:/root/.ssh:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

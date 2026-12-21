@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Jalankan MCP server dengan interpreter proyek.
+# Jalankan MCP server (container sudah pakai system python, tanpa venv).
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY="$DIR/.venv/bin/python"
-[[ -x "$PY" ]] || PY="python3"
-cd "$DIR" && exec "$PY" -m assistant.mcp.server "$@"
+cd "$DIR" && exec python3 -m assistant.mcp.server "$@"

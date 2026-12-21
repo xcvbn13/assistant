@@ -1,314 +1,162 @@
-# Instalasi Personal Assistant di Linux (termasuk Raspberry Pi)
+# Instalasi Linux Personal Assistant (Docker, tanpa venv)
+
+Panduan deploy bot Telegram + Financial Intelligence Agent + server ops memakai Docker Compose. Tidak ada virtualenv; semua dependency terpasang di dalam image.
 
 ## Prasyarat
 
-- Raspberry Pi 4 atau 5 (RPi 3 bisa, tapi lambat untuk voice)
-- Raspberry Pi OS 64-bit (Bookworm)
-- Sudah terhubung internet
-- Tailscale sudah terinstal dan login
+- Linux (x86_64 atau arm64/Raspberry Pi)
+- Docker Engine + Docker Compose plugin (`docker compose version`)
+- Git dan SSH key di host (untuk fitur `/clone`)
+- Token bot Telegram dari `@BotFather`
+- Owner ID Telegram dari `@userinfobot`
 
----
-
-## Langkah 1 — Install System Dependencies (di RPi)
-
-```bash
-sudo apt update && sudo apt install -y \
-  python3 python3-venv python3-pip \
-  git ffmpeg curl
-```
-
----
-
-## Langkah 2 — Install opencode CLI (di RPi)
+## Langkah 1 — Clone project
 
 ```bash
-curl -fsSL https://opencode.ai/install.sh | bash
-```
-
-Setelah instal, **konfigurasi provider DeepSeek**:
-
-```bash
-opencode providers
-# Ikuti petunjuk untuk menambah provider DeepSeek
-# Masukkan API key DeepSeek kamu
-```
-
-Verifikasi model tersedia:
-
-```bash
-opencode models deepseek
-# Harus muncul deepseek-v4-pro (atau nama model yang kamu pakai)
-```
-
-> **Catatan:** Pastikan nama model di output `opencode models` **sama persis** dengan `llm.model` di `config.yaml`. Jika berbeda, sesuaikan di config.yaml.
-
----
-
-## Langkah 3 — Push Proyek dari Laptop ke Git Repo
-
-Di **laptop** kamu, proyek sudah ada. Push ke GitHub/GitLab:
-
-```bash
-cd /path/ke/assistant
-
-# Init git (kalau belum)
-git init
-git checkout -b main
-
-# PASTIKAN .env TIDAK IKUT TER-COMMIT (sudah ada di .gitignore)
-git status          # .env HARUS tidak muncul
-
-git add .
-git commit -m "Initial: personal assistant bot"
-git remote add origin https://github.com/<username>/<repo-name>.git
-git push -u origin main
-```
-
----
-
-## Langkah 4 — Clone Proyek ke Raspberry Pi
-
-Di **RPi**:
-
-```bash
-cd ~
-git clone https://github.com/<username>/<repo-name>.git assistant
+git clone git@github.com:xcvbn13/assistant.git ~/assistant
 cd ~/assistant
 ```
 
----
-
-## Langkah 5 — Buat Virtual Environment & Install Dependencies
+## Langkah 2 — Buat `.env`
 
 ```bash
-cd ~/assistant
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+cp .env.example .env
+chmod 600 .env
+nano .env
 ```
 
----
+Isi minimal:
 
-## Langkah 6 — Buat File .env
-
-File `.env` tidak ikut ter-clone (ada di .gitignore). Buat manual di RPi:
-
-```bash
-nano ~/assistant/.env
+```env
+TELEGRAM_BOT_TOKEN=token_dari_BotFather
+TELEGRAM_OWNER_ID=id_telegram_anda
 ```
 
-Isi:
-
-```
-TELEGRAM_BOT_TOKEN=<token_bot_telegram>
-TELEGRAM_OWNER_ID=<id_telegram_kamu>
-```
-
-Amankan permission:
-
-```bash
-chmod 600 ~/assistant/.env
-```
-
----
-
-## Langkah 7 — Setup Deploy Key untuk Repo Privat
-
-`install.sh` sudah otomatis:
-1. Generate SSH key (`~/.ssh/id_ed25519`)
-2. Tambah host key GitHub & GitLab ke `known_hosts`
-
-Jika repo bersifat privat, **tambahkan public key** ke GitHub/GitLab:
-
-```
-# Lihat public key (copy output-nya)
-cat ~/.ssh/id_ed25519.pub
-```
-
-- **GitHub:** Masuk repo → Settings → Deploy Keys → Add deploy key
-- **GitLab:** Masuk repo → Settings → Repository → Deploy Keys → Add
-
-Setelah itu, clone via Telegram (`/clone <url>`) seharusnya berhasil.
-
----
-
-## Langkah 8 — Clone Proyek yang Mau Di-scan
-
-Clone proyek development kamu ke folder `repos/`. Pastikan menggunakan branch `development`:
-
-```bash
-mkdir -p ~/assistant/repos
-
-# Contoh:
-cd ~/assistant/repos
-git clone https://github.com/<org>/project-a.git
-cd project-a
-git checkout development
-```
-
-Alternatif: nanti bisa clone lewat Telegram bot (`/clone <url>`).
-
----
-
-## Langkah 9 — (Opsional) Setup Voice Transcription
-
-```bash
-.venv/bin/pip install faster-whisper
-```
-
-> **Catatan ARM:** Jika `faster-whisper` gagal kompilasi di RPi, set `stt.enabled: false` di `config.yaml` dan gunakan teks biasa.
-
----
-
-## Langkah 10 — Uji Coba Manual
-
-```bash
-cd ~/assistant
-.venv/bin/python main.py
-```
-
-Harus muncul log:
-
-```
-2026-06-27 12:00:00 [INFO] assistant: Memulai Asisten Pribadi...
-2026-06-27 12:00:00 [INFO] assistant: Owner ID: 901062574
-2026-06-27 12:00:00 [INFO] assistant: Model LLM: deepseek-v4-pro
-2026-06-27 12:00:00 [INFO] assistant: Bot Telegram siap. Menunggu pesan...
-```
-
-Coba kirim `/start` dari Telegram. Kalau bot merespons → sukses.
-
-`Ctrl+C` untuk berhenti.
-
----
-
-## Langkah 11 — Install Systemd Service (24/7)
-
-```bash
-# Copy service file
-sudo cp ~/assistant/assistant.service /etc/systemd/system/
-
-# Reload systemd
-sudo systemctl daemon-reload
-
-# Enable auto-start saat boot
-sudo systemctl enable assistant
-
-# Mulai sekarang
-sudo systemctl start assistant
-
-# Cek status
-sudo systemctl status assistant
-```
-
-Perintah berguna lainnya:
-
-```bash
-sudo systemctl stop assistant        # Berhenti
-sudo systemctl restart assistant     # Restart
-journalctl -u assistant -f           # Lihat log real-time
-journalctl -u assistant -n 50        # 50 baris terakhir
-```
-
----
-
-## Langkah 12 — Setup Sinkronisasi Plans ke Laptop
-
-Di **laptop** kamu:
-
-### a) Cari Tailscale IP RPi
-
-```bash
-tailscale status
-# Catat IP RPi, misal 100.123.45.67
-```
-
-### b) Edit sync.sh (di laptop)
-
-```bash
-nano /path/ke/assistant/sync.sh
-```
-
-Ganti:
-
-```bash
-RPI_TAILSCALE_IP="100.123.45.67"   # IP Tailscale RPi kamu
-```
-
-### c) Tarik plans
-
-```bash
-cd /path/ke/assistant
-./sync.sh --pull
-```
-
-Atau auto-sync realtime (setiap 30 detik):
-
-```bash
-./sync.sh --watch
-```
-
----
-
-## Langkah 13 — Verifikasi End-to-End
-
-| Tes | Cara | Hasil yang Diharapkan |
-|-----|------|----------------------|
-| Bot hidup | `/start` di Telegram | Bot balas dengan menu |
-| Clone repo | `/clone https://github.com/user/repo` | Bot clone + scan + balas hasil |
-| Scan manual | `/scan` di Telegram | Bot balas daftar knowledge yang digenerate |
-| Task processing | Kirim teks "perbaiki bug login" | Bot balas ringkasan + file .md |
-| Git poll | Tunggu 5 menit | Bot notifikasi jika ada perubahan di dev branch |
-| Sync plans | `./sync.sh --pull` di laptop | Plans/ muncul di `~/assistant-sync/plans/` |
-| Systemd | `sudo reboot` RPi | Bot auto-start tanpa login |
-
----
-
-## Ringkasan File yang Perlu Diedit Manual
-
-| File | Yang Diedit | Keterangan |
-|------|------------|------------|
-| `.env` | `TELEGRAM_BOT_TOKEN` | Token bot Telegram |
-| `.env` | `TELEGRAM_OWNER_ID` | ID Telegram kamu (angka) |
-| `config.yaml` | `llm.model` | Nama persis model di opencode |
-| `config.yaml` | `llm.cost_limit` | Budget maksimal (default $8) |
-| `config.yaml` | `git.target_branch` | Nama branch development |
-| `config.yaml` | `stt.enabled` | `false` kalau tidak pakai voice |
-| `sync.sh` (laptop) | `RPI_TAILSCALE_IP` | IP Tailscale RPi |
-
----
-
-## Fitur Asisten Linux (Finansial + Server Ops)
-
-### Konfigurasi `.env`
-Salin dari `.env.example`, lalu sesuaikan. Variabel penting:
+Variabel penting lain:
 
 | Variabel | Default | Fungsi |
 |---|---|---|
-| `TIMEZONE` | `Asia/Jakarta` | Timezone jadwal morning call, nightly, laporan mingguan |
-| `NIGHTLY_SCRAPE_START` / `NIGHTLY_SCRAPE_END` | `23:00` / `04:00` | Window scraping emiten malam |
-| `NIGHTLY_AI_CLEAN` | `true` | Cleaning data mentah dengan agentic AI (fallback heuristik) |
-| `MORNING_CALL_ENABLED` / `_HOUR` / `_MINUTE` | `true` / `8` / `0` | Saran teknikal + sentimen tiap pagi |
-| `SECURITY_REPORT_DAY` / `_HOUR` / `_MINUTE` | `sunday` / `7` / `0` | Laporan keamanan mingguan (gambar tabel) |
-| `SSL_DOMAINS` | kosong | Domain untuk SSL monitor (pisah koma) |
-| `MONITOR_SERVICES` | `assistant,ssh,docker` | Unit systemd yang dipantau |
-| `UPTIME_URLS` | kosong | URL HTTP yang dicek uptime-nya |
+| `TIMEZONE` | `Asia/Jakarta` | Timezone jadwal bot |
+| `NIGHTLY_SCRAPE_ENABLED` | `true` | Scraper emiten malam |
+| `NIGHTLY_SCRAPE_START` / `NIGHTLY_SCRAPE_END` | `23:00` / `04:00` | Window scraping |
+| `NIGHTLY_AI_CLEAN` | `true` | Cleaning data mentah dengan AI |
+| `MORNING_CALL_ENABLED` / `_HOUR` / `_MINUTE` | `true` / `8` / `0` | Morning call |
+| `SECURITY_REPORT_DAY` / `_HOUR` / `_MINUTE` | `sunday` / `7` / `0` | Laporan keamanan mingguan |
+| `SSL_DOMAINS` | kosong | Domain SSL monitor, pisah koma |
+| `MONITOR_SERVICES` | `assistant,ssh,docker` | Service dipantau |
+| `UPTIME_URLS` | kosong | URL HTTP dicek uptime |
+| `LLM_MODEL` | dari `config.yaml` | Model OpenCode |
 
-### Kebijakan Data Financial Intelligence Agent
-- **On-demand (fresh, hanya saat diminta):** harga/quote terbaru, profil/fundamental terbaru, berita terbaru — lewat `/update <ticker>` atau tool `refresh_market_data`.
-- **Nightly (23:00–04:00):** profil emiten, laporan fundamental, earnings, insider, kalender ekonomi, arsip berita + sentimen, dan harga historis. Data ini sudah siap dipakai untuk keputusan tanpa fetch publik.
-- **Default tool/keputusan:** `stock_scanner`, `technical_analyzer`, `fundamental_analyzer`, `earnings_monitor`, `news_sentiment`, `insider_activity`, `portfolio_tracker`, `watchlist_alerts`, `economic_calendar`, `investment_research`, `morning_advice`.
+## Langkah 3 — OpenCode auth/config
 
-### Command Telegram Baru
-- Finansial: `/sinyal`, `/riset <kode>`, `/fundamental <kode>`, `/earnings [kode]`, `/sentimen [kode]`, `/insider [kode]`, `/kalender [hari]`, `/morning`, `/portfolio`, `/pantau cek`, `/update <kode>`
-- Server: `/health`, `/docker`, `/logs`, `/services`, `/ssl`, `/uptime`, `/security [text]`
-- Chat interaktif: kirim pesan biasa (bot pakai sesi riwayat + MCP tools); `/reset` hapus riwayat.
+Image sudah memasang OpenCode CLI. Compose me-mount config/auth dari host:
 
-### MCP Server
-`opencode.json` mendaftarkan `assistant-tools` (stdio) lewat `run_mcp.sh` → `mcp_server.py`.
-Tools tersedia untuk 10 fitur finansial + `server_health`, `docker_manager`, `log_analyzer`,
-`service_monitor`, `service_action`, `ssl_monitor`, `uptime_monitor`, `security_report`.
+- `${HOME}/.config/opencode` → `/root/.config/opencode`
+- `${HOME}/.local/share/opencode` → `/root/.local/share/opencode`
 
-### Nightly manual
+Jika belum terautentikasi di host:
+
 ```bash
-python3 -m assistant.finance.nightly --once --force
+docker compose run --rm assistant opencode auth login
 ```
+
+Lalu pastikan `llm.model` di `config.yaml` ada di `opencode models`.
+
+## Langkah 4 — Build dan jalankan
+
+Cara manual:
+
+```bash
+docker compose build
+docker compose up -d
+docker compose logs -f assistant
+```
+
+Atau lewat installer interaktif:
+
+```bash
+./install.sh
+```
+
+Opsi installer:
+
+```bash
+./install.sh --skip-build   # container sudah dibuild
+./install.sh --systemd      # tambah wrapper systemd opsional (butuh sudo)
+```
+
+`install.sh` hanya butuh Docker; tidak membuat `.venv` dan tidak install Python di host.
+
+## Langkah 5 — Verifikasi
+
+```bash
+docker compose ps
+docker compose logs --tail=100 assistant
+```
+
+Di Telegram:
+
+- `/start` — bot membalas menu
+- `/health` — cek server health
+- `/riset BBCA` — cek data lokal
+- `/update BBCA` — refresh on-demand dari publik
+- `/security text` — laporan keamanan teks
+
+Cek MCP di host/container:
+
+```bash
+docker compose run --rm assistant bash -lc "opencode mcp list"
+# harus muncul: assistant-tools connected
+```
+
+## Volume & Permission
+
+`docker-compose.yml` memakai:
+
+| Mount | Fungsi |
+|---|---|
+| `./data:/data` | SQLite (`stock.db`), logs, plans, knowledge, repos |
+| `./config.yaml:/app/config.yaml` | Config yang bisa diubah `/model` dan `/variant` |
+| `/var/run/docker.sock:/var/run/docker.sock` | Docker Manager |
+| `/var/log:/var/log:ro` | Log analyzer + laporan keamanan (`auth.log`, `btmp`) |
+| `${HOME}/.config/opencode` | Config provider OpenCode |
+| `${HOME}/.local/share/opencode` | Auth/session OpenCode |
+| `${HOME}/.ssh:/root/.ssh:ro` | SSH key untuk `/clone` |
+
+Container berjalan sebagai root agar bisa membaca `/var/log/auth.log`, `/var/log/btmp`, dan Docker socket. Batasi akses host sesuai kebutuhan.
+
+Catatan:
+
+- Service monitor systemd terbatas di dalam container karena tidak mengakses systemd host.
+- Jika config OpenCode host memakai path plugin absolut, sesuaikan config tersebut agar cocok di dalam container.
+- `.env` tidak ikut git dan permission-nya `600`.
+
+## Operasional Harian
+
+```bash
+docker compose restart assistant       # restart bot
+docker compose down                     # stop
+docker compose up -d --build            # rebuild setelah update kode
+docker compose logs -f assistant        # lihat log
+docker compose exec assistant python3 -m assistant.finance.nightly --once --force
+docker compose run --rm --entrypoint bash assistant -c "python3 test_features.py"
+```
+
+Update kode:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+## Fitur & Command
+
+Lihat [`README.md`](README.md) untuk daftar fitur, command Telegram, MCP tools, dan kebijakan data finansial.
+
+## Troubleshooting
+
+- **Container langsung exit** — cek `docker compose logs assistant`; biasanya `TELEGRAM_BOT_TOKEN` atau `TELEGRAM_OWNER_ID` kosong.
+- **AI tidak merespons** — jalankan `docker compose run --rm assistant opencode auth login`, cek nama model di `config.yaml`.
+- **Laporan keamanan kosong** — pastikan `/var/log` host ter-mount dan berisi `auth.log`/`secure`/`btmp`.
+- **`/docker` gagal** — pastikan `/var/run/docker.sock` ter-mount dan daemon Docker host berjalan.
+- **`/clone` gagal SSH** — pastikan `~/.ssh/id_ed25519` ada di host dan public key terdaftar di GitHub/GitLab.

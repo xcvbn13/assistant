@@ -69,6 +69,18 @@ def load_config() -> dict:
     config.setdefault("llm", {})
     config.setdefault("stt", {})
 
+    # Override path lewat env (dipakai Docker: /data/...).
+    for env_name, key in (
+        ("ASSISTANT_BASE_DIR", "base_dir"),
+        ("ASSISTANT_REPOS_DIR", "repos_dir"),
+        ("ASSISTANT_KNOWLEDGE_DIR", "knowledge_dir"),
+        ("ASSISTANT_PLANS_DIR", "plans_dir"),
+        ("ASSISTANT_LOGS_DIR", "logs_dir"),
+    ):
+        value = os.getenv(env_name)
+        if value:
+            config["paths"][key] = value
+
     config["bot"]["token"] = os.getenv("TELEGRAM_BOT_TOKEN", "")
     owner_raw = os.getenv("TELEGRAM_OWNER_ID", str(config["bot"].get("owner_id", 0) or 0))
     try:
