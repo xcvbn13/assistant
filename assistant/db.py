@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS news_cache (
     fetched_at  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tickers (
+    ticker      TEXT PRIMARY KEY,
+    name        TEXT,
+    active      INTEGER NOT NULL DEFAULT 1,
+    source      TEXT,
+    added_at    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS companies (
     ticker          TEXT PRIMARY KEY,
     name            TEXT,
@@ -571,3 +579,44 @@ def set_news_sentiment(conn: sqlite3.Connection, url: str, sentiment: str, score
         )
     else:
         conn.execute("UPDATE news_cache SET sentiment = ? WHERE sentiment IS NULL", (sentiment,))
+
+
+def seed_tickers(conn: sqlite3.Connection, tickers: list[str], source: str = "seed") -> int:
+    now = _now_iso()
+    before = conn.total_changes
+    conn.executemany(
+        "INSERT OR IGNORE INTO tickers (ticker, name, active, source, added_at) VALUES (?, NULL, 1, ?, ?)",
+        [(t.upper(), source, now) for t in tickers],
+    )
+    return conn.total_changes - before
+
+
+def upsert_ticker(conn: sqlite3.Connection, ticker: str, name: Optional[str] = None,
+                  source: str = "manual", active: bool = True):
+    conn.execute(
+        """INSERT INTO tickers (ticker, name, active, source, added_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(ticker) DO UPDATE SET
+             name = COALESCE(excluded.name, tickers.name),
+             active = excluded.active,
+             source = excluded.source""",
+        (ticker.upper(), name, 1 if active else 0, source, _now_iso()),
+    )
+
+
+def get_tickers(conn: sqlite3.Connection, active_only: bool = True) -> list[dict]:
+    if active_only:
+        rows = conn.execute("SELECT * FROM tickers WHERE active = 1 ORDER BY ticker").fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM tickers ORDER BY ticker").fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_tickers(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COUNT(*) FROM tickers WHERE active = 1").fetchone()
+    return int(row[0]) if row else 0
+
+
+def delete_ticker(conn: sqlite3.Connection, ticker: str) -> bool:
+    cur = conn.execute("DELETE FROM tickers WHERE ticker = ?", (ticker.upper(),))
+    return cur.rowcount > 0

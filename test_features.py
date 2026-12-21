@@ -8,6 +8,7 @@ from pathlib import Path
 
 from assistant import db
 from assistant.finance import intelligence as fin
+from assistant.finance import tickers as ticker_store
 from assistant.finance import nightly as ns
 from assistant.finance import portfolio
 from assistant.mcp import server as mcp_server
@@ -125,6 +126,21 @@ def main():
         })
         assert not call["result"]["isError"]
         assert "hostname" in call["result"]["content"][0]["text"]
+
+        # Registry emiten: seed dari daftar awal, tambah/hapus manual
+        seeded = ticker_store.seed_default_tickers(cfg)
+        assert seeded > 100
+        assert "BBCA" in ticker_store.list_tickers(cfg)
+        ticker_store.add_ticker(cfg, "ZZZZ", name="Test Baru")
+        assert "ZZZZ" in ticker_store.list_tickers(cfg)
+        assert ticker_store.add_ticker(cfg, "zzzz.jk")["ticker"] == "ZZZZ"
+        try:
+            ticker_store.add_ticker(cfg, "INVALID")
+            assert False, "ticker invalid harus ditolak"
+        except ValueError:
+            pass
+        assert ticker_store.remove_ticker(cfg, "ZZZZ")
+        assert "ZZZZ" not in ticker_store.list_tickers(cfg)
 
         # Filter owner harus bisa dikombinasikan dengan filter built-in PTB.
         try:

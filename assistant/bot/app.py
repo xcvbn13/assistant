@@ -37,6 +37,7 @@ def build_application(config: dict) -> Application:
         "pantau": finance.cmd_pantau,
         "berita": finance.cmd_berita,
         "update": finance.cmd_update,
+        "emiten": finance.cmd_emiten,
         "corpact": finance.cmd_corpact,
         "riset": finance.cmd_riset,
         "fundamental": finance.cmd_fundamental,

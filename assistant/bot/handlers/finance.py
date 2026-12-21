@@ -9,7 +9,7 @@ from assistant import db
 from assistant.bot.helpers import _edit_or_send, get_config, log_error
 from assistant.finance import (
     ai_analysis, corpact, feed, formatters as fmt, intelligence, news, portfolio,
-    technical,
+    technical, tickers as ticker_store,
 )
 
 logger = logging.getLogger(__name__)
@@ -221,6 +221,62 @@ async def cmd_berita(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await status_msg.edit_text(f"❌ Gagal fetch berita: {e}")
 
 
+async def cmd_emiten(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    cfg = get_config(context)
+    args = context.args or []
+    sub = args[0].lower() if args else "list"
+
+    if sub == "tambah" and len(args) >= 2:
+        name = " ".join(args[2:]) or None
+        try:
+            row = await asyncio.to_thread(ticker_store.add_ticker, cfg, args[1], name)
+            await update.message.reply_text(
+                f"✅ Emiten `{row['ticker']}` ditambahkan ke registry.\n"
+                f"Nightly scraper akan mengambil data lengkapnya; jalankan `/update {row['ticker']}` untuk refresh sekarang."
+            )
+        except ValueError as e:
+            await update.message.reply_text(f"❌ {e}")
+        except Exception as e:
+            log_error(cfg, "emiten_tambah", e)
+            await update.message.reply_text(f"❌ Gagal tambah emiten: {e}")
+        return
+
+    if sub in ("hapus", "remove") and len(args) >= 2:
+        try:
+            removed = await asyncio.to_thread(ticker_store.remove_ticker, cfg, args[1])
+            if removed:
+                await update.message.reply_text(f"🗑️ Emiten `{args[1].upper()}` dihapus dari registry.")
+            else:
+                await update.message.reply_text(f"⚠️ Emiten `{args[1].upper()}` tidak ada di registry.")
+        except ValueError as e:
+            await update.message.reply_text(f"❌ {e}")
+        except Exception as e:
+            log_error(cfg, "emiten_hapus", e)
+            await update.message.reply_text(f"❌ Gagal hapus emiten: {e}")
+        return
+
+    if sub in ("list", "daftar"):
+        try:
+            details = await asyncio.to_thread(ticker_store.list_ticker_details, cfg)
+            codes = ", ".join(r["ticker"] for r in details)
+            await _edit_or_send(
+                update, await update.message.reply_text("📈 Memuat registry emiten..."),
+                f"📈 *Registry Emiten IDX* ({len(details)} aktif):\n`{codes}`",
+            )
+        except Exception as e:
+            log_error(cfg, "emiten_list", e)
+            await update.message.reply_text(f"❌ Gagal list emiten: {e}")
+        return
+
+    await update.message.reply_text(
+        "📈 *Registry Emiten IDX*\n\n"
+        "`/emiten` — Lihat daftar emiten\n"
+        "`/emiten tambah <kode> [nama]` — Tambah emiten\n"
+        "`/emiten hapus <kode>` — Hapus emiten\n\n"
+        "Contoh: `/emiten tambah AAAA PT Contoh Tbk`"
+    )
+
+
 async def cmd_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Update data harga saham."""
     cfg = get_config(context)
@@ -239,7 +295,7 @@ async def cmd_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         status_msg = await update.message.reply_text("📡 Update data saham (batch 50)...")
         try:
-            tickers = feed.IDX_TICKERS[:50]
+            tickers = ticker_store.list_tickers(cfg)[:50]
             updated = 0
             for t in tickers:
                 count = feed.update_ticker(cfg, t, period="1mo")

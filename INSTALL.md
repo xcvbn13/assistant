@@ -155,7 +155,7 @@ docker compose up -d --build
 
 ## Fitur & Command
 
-Lihat [`README.md`](README.md) untuk daftar fitur, command Telegram, MCP tools, dan kebijakan data finansial.
+Lihat [`README.md`](README.md) untuk daftar fitur, command Telegram, MCP tools, dan kebijakan data finansial. Registry emiten IDX disimpan di tabel `tickers` (seed awal otomatis); tambah emiten lewat `/emiten tambah KODE [nama]` atau MCP `add_idx_ticker`.
 
 ## Troubleshooting
 

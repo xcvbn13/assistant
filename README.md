@@ -132,13 +132,13 @@ Token Telegram dari `@BotFather`, owner ID dari `@userinfobot`.
 ## Kebijakan Data Finansial
 
 - **On-demand (fresh, hanya saat diminta):** harga terbaru, profil/fundamental terbaru, berita terbaru — lewat `/update <ticker>` atau MCP tool `refresh_market_data`.
-- **Nightly (23:00–04:00):** profil emiten, fundamental, earnings, insider, kalender ekonomi, arsip berita + sentimen, harga historis. Data ini sudah siap saat bot dimintai keputusan tanpa request publik tambahan.
+- **Nightly (23:00–04:00):** profil emiten, fundamental, earnings, insider, kalender ekonomi, arsip berita + sentimen, harga historis untuk semua emiten di registry DB (`tickers`). Daftar awal di-seed otomatis dari `assistant/finance/tickers.py`; emiten baru bisa ditambah lewat `/emiten tambah <kode>` atau function `add_ticker()` / MCP `add_idx_ticker`.
 
 ## MCP Server
 
 `opencode.json` mendaftarkan MCP lokal `assistant-tools` lewat `run_mcp.sh` → `python -m assistant.mcp.server`.
 
-Tools: 10 fitur finansial + `morning_advice`, `refresh_market_data`, `server_health`, `docker_manager`, `log_analyzer`, `service_monitor`, `service_action`, `ssl_monitor`, `uptime_monitor`, `security_report`, `watchlist_status`.
+Tools: 10 fitur finansial + `morning_advice`, `refresh_market_data`, `list_idx_tickers`, `add_idx_ticker`, `remove_idx_ticker`, `server_health`, `docker_manager`, `log_analyzer`, `service_monitor`, `service_action`, `ssl_monitor`, `uptime_monitor`, `security_report`, `watchlist_status`.
 
 Cek koneksi:
 

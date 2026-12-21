@@ -6,40 +6,10 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from assistant import db
+from assistant.finance import tickers as ticker_store
 
 logger = logging.getLogger(__name__)
 
-IDX_TICKERS = [
-    "BBCA", "BBRI", "BMRI", "BBNI", "TLKM", "ASII", "UNVR", "ICBP",
-    "INDF", "HMSP", "GGRM", "KLBF", "UNTR", "ADRO", "PTBA", "ITMG",
-    "ANTM", "INCO", "TINS", "MDKA", "EXCL", "ISAT", "TOWR", "TBIG",
-    "MTEL", "PGAS", "JSMR", "WIKA", "ADHI", "PTPP", "SMGR", "INTP",
-    "CTRA", "BSDE", "LPKR", "PWON", "ACES", "MAPI", "ERAA", "MNCN",
-    "SCMA", "CPIN", "JPFA", "MAIN", "WEGE", "BRPT", "TPIA", "AKRA",
-    "MEDC", "ELSA", "RAJA", "HRUM", "MYOR", "ULTJ", "AMRT", "SIDO",
-    "MIKA", "HEAL", "SILO", "BRIS", "ARTO", "BBTN", "BJTM", "BJBR",
-    "BNGA", "BNLI", "MEGA", "AALI", "LSIP", "SIMP", "DNET", "BUKA",
-    "GOTO", "EMTK", "BELI", "BLUE", "PANI", "NICE", "ARNA", "TOTO",
-    "MARK", "SMSM", "WOOD", "KAEF", "PYFA", "DVLA", "SOHO", "PEHA",
-    "MTDL", "LPPF", "RALS", "MAPH", "TSPC", "INKP", "TKIM", "SRTG",
-    "ALDO", "IMPC", "WTON", "WSKT", "PPRO", "SMRA", "DMAS", "MTLA",
-    "DUTI", "GPRA", "JRPT", "BIRD", "ASSY", "SDMU", "CARS", "TAXI",
-    "TAMU", "PZZA", "FAST", "CLEO", "STTP", "SKBM", "ROTI", "ADES",
-    "KEJU", "CAMP", "DLTA", "MLBI", "BATA", "BIMA", "KBLV", "SMEV",
-    "MPOW", "IBST", "PSAB", "JAWA", "EPMT", "NATO", "JARR", "FAPA",
-    "SATO", "VICI", "PSSI", "PANR", "ISAP", "EDGE", "ARCI", "TRON",
-    "NPGF", "TEBE", "BESS", "BULL", "FORU", "CBUT", "AGAR", "GRPM",
-    "MANG", "SOLA", "AHAP", "VRNA", "RIGS", "KOTA", "LUCK", "BIPI",
-    "JMAS", "OMRE", "VISI", "BINO", "LAND", "KJEN", "ZYRX", "CUAN",
-    "DCII", "DADA", "NETV", "UVCR", "RELF", "HOPE", "CANI", "FWCT",
-    "DEWI", "CARE", "OILS", "FOLK", "KAYU", "POLY", "LMAS", "ASLI",
-    "RISJ", "TRUS", "WIFI", "TFAS", "SHIP", "PORT", "HILL", "NSSS",
-    "MCOL", "HOMI", "LIFE", "TRUE", "INET", "ZONE", "TECH", "DATA",
-    "PMMP", "SFAN", "VOKS", "KBLI", "IKAN", "JAST", "SOSS", "META",
-    "AEGS", "OBMD", "KDTM", "LMSH", "BLES", "SINR", "ESTA", "BAPI",
-]
-
-SKIP_TICKERS = set()
 
 
 def _with_suffix(ticker: str) -> str:
@@ -133,10 +103,9 @@ def update_ticker(config: dict, ticker: str, period: str = "1y") -> int:
 
 def update_all_tickers(config: dict, period: str = "1y", delay: float = 0.5) -> dict:
     results = {"success": 0, "empty": 0, "error": 0, "total": 0}
+    tickers = ticker_store.list_tickers(config)
     with db.session(config) as conn:
-        for ticker in IDX_TICKERS:
-            if ticker in SKIP_TICKERS:
-                continue
+        for ticker in tickers:
             results["total"] += 1
             try:
                 records = fetch_price_history(ticker, period)

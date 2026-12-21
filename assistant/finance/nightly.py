@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 
 from assistant import db
 from assistant.config import get_timezone
-from assistant.finance import ai_analysis, feed, news
+from assistant.finance import ai_analysis, feed, news, tickers as ticker_store
 
 logger = logging.getLogger(__name__)
 
@@ -420,10 +420,10 @@ def clean_raw_batch(config: dict, limit: int = 15) -> dict:
 
 def scrape_universe_batch(config: dict, batch_size: int = 8) -> dict:
     result = {"batch": [], "profiles": 0, "fundamentals": 0, "earnings": 0, "insider": 0, "price_rows": 0}
+    tickers = ticker_store.list_tickers(config)
+    if not tickers:
+        return result
     with db.session(config) as conn:
-        tickers = feed.IDX_TICKERS
-        if not tickers:
-            return result
         cursor = int(db.get_scrape_state(conn, "nightly_cursor", "0") or 0) % len(tickers)
         batch = [tickers[(cursor + i) % len(tickers)] for i in range(min(batch_size, len(tickers)))]
         db.set_scrape_state(conn, "nightly_cursor", str((cursor + len(batch)) % len(tickers)))

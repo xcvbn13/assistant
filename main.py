@@ -79,7 +79,11 @@ def main():
     logger.info("Timezone: %s", config.get("assistant", {}).get("timezone", "Asia/Jakarta"))
 
     from assistant import db
+    from assistant.finance.tickers import seed_default_tickers
     db.init_db(config)
+    seeded = seed_default_tickers(config)
+    if seeded:
+        logger.info("Seed emiten IDX: %d ticker ditambahkan", seeded)
 
     app = build_application(config)
 

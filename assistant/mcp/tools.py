@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from assistant import db
-from assistant.finance import intelligence
+from assistant.finance import intelligence, tickers as ticker_store
 from assistant.ops import security, server
 
 
@@ -137,6 +137,27 @@ def _refresh_market_data(cfg: dict, args: dict) -> str:
     return _json(intelligence.refresh_tickers(cfg, tickers[:50], with_news=True))
 
 
+def _list_idx_tickers(cfg: dict, args: dict) -> str:
+    details = ticker_store.list_ticker_details(cfg, active_only=bool(args.get("active_only", True)))
+    return _json({"count": len(details), "tickers": details})
+
+
+def _add_idx_ticker(cfg: dict, args: dict) -> str:
+    try:
+        row = ticker_store.add_ticker(cfg, args["ticker"], name=args.get("name"))
+        return _json({"ok": True, "ticker": row})
+    except ValueError as exc:
+        return _json({"ok": False, "error": str(exc)})
+
+
+def _remove_idx_ticker(cfg: dict, args: dict) -> str:
+    try:
+        removed = ticker_store.remove_ticker(cfg, args["ticker"])
+        return _json({"ok": removed, "ticker": args["ticker"].upper()})
+    except ValueError as exc:
+        return _json({"ok": False, "error": str(exc)})
+
+
 def _server_health(cfg: dict, args: dict) -> str:
     return _json(server.server_health())
 
@@ -236,6 +257,12 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("uptime_monitor", "Uptime host + cek HTTP URL di UPTIME_URLS.", {}, (), _uptime_monitor),
     ToolSpec("security_report", "Laporan keamanan server: SSH attempts, failed password, IP unik, login sukses, btmp.",
              {"days": _prop("integer", default=7)}, (), _security_report),
+    ToolSpec("list_idx_tickers", "Daftar emiten IDX di registry database.",
+             {"active_only": _prop("boolean", default=True)}, (), _list_idx_tickers),
+    ToolSpec("add_idx_ticker", "Tambah emiten IDX baru ke registry database (dipakai nightly scraper).",
+             {"ticker": _prop("string"), "name": _prop("string")}, ("ticker",), _add_idx_ticker),
+    ToolSpec("remove_idx_ticker", "Hapus emiten IDX dari registry database.",
+             {"ticker": _prop("string")}, ("ticker",), _remove_idx_ticker),
 )
 
 _REGISTRY: dict[str, ToolSpec] = {tool.name: tool for tool in TOOLS}
