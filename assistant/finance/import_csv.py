@@ -7,8 +7,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-import stock_db as db
+from assistant import db
 
 MONTH_MAP = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "mei": 5, "jun": 6,
@@ -170,30 +169,27 @@ def import_csv(csv_path: str, config: dict) -> dict:
                     "notes": f"CSV:{buy['type']} (open)",
                 })
 
-    conn = db.get_connection(config)
-    conn.execute("DELETE FROM portfolio WHERE notes LIKE '%CSV%'")
+    with db.session(config) as conn:
+        conn.execute("DELETE FROM portfolio WHERE notes LIKE '%CSV%'")
 
-    open_n = 0
-    closed_n = 0
-    for e in portfolio:
-        pid = db.add_position(conn, e["ticker"], e["buy_date"],
-                              e["buy_price"], e["qty"], e["notes"])
-        if e["sell_date"]:
-            db.close_position(conn, pid, e["sell_date"], e["sell_price"])
-            closed_n += 1
-        else:
-            open_n += 1
+        open_n = 0
+        closed_n = 0
+        for e in portfolio:
+            pid = db.add_position(conn, e["ticker"], e["buy_date"],
+                                  e["buy_price"], e["qty"], e["notes"])
+            if e["sell_date"]:
+                db.close_position(conn, pid, e["sell_date"], e["sell_price"])
+                closed_n += 1
+            else:
+                open_n += 1
 
-    for d in dividends:
-        conn.execute(
-            """INSERT INTO portfolio (ticker, buy_date, buy_price, qty, sell_date, sell_price, notes)
-               VALUES (?, ?, 0, ?, ?, ?, ?)""",
-            (d["ticker"], d["date"], d["qty"], d["date"],
-             d["div_per_share"], f"CSV:DIV Rp {d['amount']:,.0f}"),
-        )
-
-    conn.commit()
-    conn.close()
+        for d in dividends:
+            conn.execute(
+                """INSERT INTO portfolio (ticker, buy_date, buy_price, qty, sell_date, sell_price, notes)
+                   VALUES (?, ?, 0, ?, ?, ?, ?)""",
+                (d["ticker"], d["date"], d["qty"], d["date"],
+                 d["div_per_share"], f"CSV:DIV Rp {d['amount']:,.0f}"),
+            )
 
     realized_loss += total_other_fee
 
@@ -222,6 +218,7 @@ if __name__ == "__main__":
     if not Path(csv_path).exists():
         print(f"File tidak ditemukan: {csv_path}")
         sys.exit(1)
-    config = {"stock": {"db_path": "/mnt/koleksi-si-laki-laki/stock-data/stock.db"}}
+    from assistant.config import load_config
+    config = load_config()
     db.init_db(config)
     import_csv(csv_path, config)

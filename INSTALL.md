@@ -310,5 +310,5 @@ Tools tersedia untuk 10 fitur finansial + `server_health`, `docker_manager`, `lo
 
 ### Nightly manual
 ```bash
-python3 nightly_scraper.py --once --force
+python3 -m assistant.finance.nightly --once --force
 ```

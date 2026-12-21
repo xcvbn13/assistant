@@ -5,7 +5,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-import stock_db as db
+from assistant import db
 
 logger = logging.getLogger(__name__)
 
@@ -118,8 +118,7 @@ def fetch_info(ticker: str) -> dict:
 
 
 def update_ticker(config: dict, ticker: str, period: str = "1y") -> int:
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         records = fetch_price_history(ticker, period)
         if not records:
             return 0
@@ -128,35 +127,30 @@ def update_ticker(config: dict, ticker: str, period: str = "1y") -> int:
             db.insert_price(conn, r["ticker"], r["trade_date"],
                             r["open"], r["high"], r["low"], r["close"], r["volume"])
             count += 1
-        conn.commit()
         logger.info("Update %s: %d baris", ticker, count)
         return count
-    finally:
-        conn.close()
 
 
 def update_all_tickers(config: dict, period: str = "1y", delay: float = 0.5) -> dict:
-    conn = db.get_connection(config)
     results = {"success": 0, "empty": 0, "error": 0, "total": 0}
-    for ticker in IDX_TICKERS:
-        if ticker in SKIP_TICKERS:
-            continue
-        results["total"] += 1
-        try:
-            records = fetch_price_history(ticker, period)
-            if not records:
-                results["empty"] += 1
+    with db.session(config) as conn:
+        for ticker in IDX_TICKERS:
+            if ticker in SKIP_TICKERS:
                 continue
-            for r in records:
-                db.insert_price(conn, r["ticker"], r["trade_date"],
-                                r["open"], r["high"], r["low"], r["close"], r["volume"])
-            results["success"] += 1
-            conn.commit()
-        except Exception as e:
-            logger.error("Update %s error: %s", ticker, e)
-            results["error"] += 1
-        time.sleep(delay)
-    conn.close()
+            results["total"] += 1
+            try:
+                records = fetch_price_history(ticker, period)
+                if not records:
+                    results["empty"] += 1
+                    continue
+                for r in records:
+                    db.insert_price(conn, r["ticker"], r["trade_date"],
+                                    r["open"], r["high"], r["low"], r["close"], r["volume"])
+                results["success"] += 1
+            except Exception as e:
+                logger.error("Update %s error: %s", ticker, e)
+                results["error"] += 1
+            time.sleep(delay)
     return results
 
 

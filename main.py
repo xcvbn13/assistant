@@ -11,8 +11,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from bot import build_application
-from config_loader import load_config
+from assistant.bot.app import build_application
+from assistant.config import load_config
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,10 +78,10 @@ def main():
     logger.info("Poll interval: %d menit", config["git"]["poll_interval_minutes"])
     logger.info("Timezone: %s", config.get("assistant", {}).get("timezone", "Asia/Jakarta"))
 
-    import stock_db
-    stock_db.init_db(config)
+    from assistant import db
+    db.init_db(config)
 
-    app = build_application()
+    app = build_application(config)
 
     startup_file = Path(config["paths"]["logs_dir"]).expanduser() / ".startup.json"
     startup_file.parent.mkdir(parents=True, exist_ok=True)

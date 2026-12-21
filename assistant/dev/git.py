@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from scanner import scan_project
+from assistant.dev.scanner import scan_project
 
 logger = logging.getLogger(__name__)
 

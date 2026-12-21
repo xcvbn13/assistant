@@ -5,7 +5,7 @@ from typing import Optional
 
 import numpy as np
 
-import stock_db as db
+from assistant import db
 
 logger = logging.getLogger(__name__)
 
@@ -310,8 +310,7 @@ def compute_score(signals: list[dict]) -> dict:
 
 
 def analyze_ticker(config: dict, ticker: str) -> Optional[dict]:
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         prices = db.get_prices(conn, ticker, days=365)
         if not prices:
             return None
@@ -325,16 +324,11 @@ def analyze_ticker(config: dict, ticker: str) -> Optional[dict]:
             "signals": signals,
             "score": score,
         }
-    finally:
-        conn.close()
 
 
 def screen_market(config: dict, min_signals: int = 3) -> list[dict]:
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         tickers = db.get_all_tickers(conn)
-    finally:
-        conn.close()
 
     results = []
     for ticker in tickers:

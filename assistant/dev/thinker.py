@@ -2,20 +2,15 @@
 
 import json
 import re
-import shutil
 import subprocess
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-logger = logging.getLogger(__name__)
+from assistant.ai import OPENCODE
 
-_OPENCODE = (
-    shutil.which("opencode")
-    or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
-    or "opencode"
-)
+logger = logging.getLogger(__name__)
 
 PROMPT_TEMPLATE = """Anda adalah asisten pemrograman ahli.
 Analisis permintaan pengguna dan buat rencana implementasi siap eksekusi.
@@ -200,7 +195,7 @@ Teks asli: {text}"""
 
 def correct_transcription(text: str, config: dict) -> str:
     cmd = [
-        _OPENCODE,
+        OPENCODE,
         "run",
         "-m",
         config["llm"]["model"],
@@ -223,7 +218,7 @@ def correct_transcription(text: str, config: dict) -> str:
 def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
     knowledge_context = load_knowledge(config, task)
 
-    from scanner import check_budget
+    from assistant.dev.scanner import check_budget
     budget_ok, budget_msg = check_budget(config)
     if not budget_ok:
         return (f"⏭️  {budget_msg}", None)
@@ -232,7 +227,7 @@ def think(task: str, config: dict) -> tuple[str, Optional[Path]]:
 
     try:
         cmd = [
-            _OPENCODE,
+            OPENCODE,
             "run",
             "-m",
             config["llm"]["model"],

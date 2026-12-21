@@ -8,13 +8,9 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from assistant.ai import OPENCODE
 
-_OPENCODE = (
-    shutil.which("opencode")
-    or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
-    or "opencode"
-)
+logger = logging.getLogger(__name__)
 
 SKIP_DIRS = {
     "node_modules",
@@ -180,7 +176,7 @@ def get_total_cost() -> float | None:
     """Ambil total biaya dari `opencode stats`. Kembalikan float USD, atau None jika gagal."""
     try:
         result = subprocess.run(
-            [_OPENCODE, "stats"],
+            [OPENCODE, "stats"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -342,7 +338,7 @@ def scan_project(project_name: str, project_path: Path, knowledge_dir: Path, con
         prompt = build_scan_prompt(project_name, project_path, groups, knowledge_dir)
 
     try:
-        cmd = [_OPENCODE, "run", "-m", config["llm"]["model"],
+        cmd = [OPENCODE, "run", "-m", config["llm"]["model"],
                "--format", "json", "--dangerously-skip-permissions",
                "--dir", str(project_path)]
         if config["llm"].get("variant"):

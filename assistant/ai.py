@@ -9,8 +9,8 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).parent.resolve()
-_OPENCODE = (
+BASE_DIR = Path(__file__).resolve().parent.parent
+OPENCODE = (
     shutil.which("opencode")
     or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
     or "opencode"
@@ -55,7 +55,7 @@ def run_opencode(
     cwd: Optional[Path] = None,
 ) -> Optional[str]:
     """Jalankan `opencode run`; session dipakai untuk chat interaktif."""
-    cmd = [_OPENCODE, "run", "-m", model, "--format", "json"]
+    cmd = [OPENCODE, "run", "-m", model, "--format", "json"]
     if session:
         cmd += ["--session", session]
     if auto:

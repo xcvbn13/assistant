@@ -14,10 +14,9 @@ from datetime import datetime, timezone
 from typing import Optional
 from xml.etree import ElementTree
 
-import stock_db as db
-import stock_feeder as feeder
-import stock_news as stocknews
-from config_loader import get_timezone
+from assistant import db
+from assistant.config import get_timezone
+from assistant.finance import ai_analysis, feed, news
 
 logger = logging.getLogger(__name__)
 
@@ -176,9 +175,7 @@ def scrape_company(config: dict, ticker: str) -> dict:
         result["skipped"] = "yfinance belum terinstal"
         return result
 
-    db.init_db(config)
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         try:
             stock = yf.Ticker(f"{ticker}.JK")
             info = stock.info or {}
@@ -266,13 +263,10 @@ def scrape_company(config: dict, ticker: str) -> dict:
                         result["insider"] += 1
             except Exception as exc:
                 logger.warning("scrape insider %s: %s", ticker, exc)
-        conn.commit()
-    finally:
-        conn.close()
     return result
 
 
-def scrape_economic_calendar(config: dict, conn=None) -> int:
+def scrape_economic_calendar(config: dict) -> int:
     url = "https://nfs.faireconomy.media/ff_calendar_thisweek.xml"
     req = urllib.request.Request(url, headers={"User-Agent": "assistant/1.0"})
     try:
@@ -283,12 +277,8 @@ def scrape_economic_calendar(config: dict, conn=None) -> int:
         logger.warning("calendar fetch: %s", exc)
         return 0
 
-    own = conn is None
-    if own:
-        db.init_db(config)
-        conn = db.get_connection(config)
     count = 0
-    try:
+    with db.session(config) as conn:
         for ev in root.findall(".//event"):
             def _t(tag):
                 node = ev.find(tag)
@@ -310,30 +300,21 @@ def scrape_economic_calendar(config: dict, conn=None) -> int:
                 _t("impact"), _t("actual"), _t("forecast"), _t("previous"), "forexfactory",
             )
             count += 1
-        conn.commit()
-    finally:
-        if own:
-            conn.close()
     return count
 
 
-def scrape_news(config: dict, conn=None) -> int:
+def scrape_news(config: dict) -> int:
     try:
-        fetched = stocknews.fetch_rss(config, limit_per_feed=10)
+        news.fetch_rss(config, limit_per_feed=10)
     except Exception as exc:
         logger.warning("news fetch: %s", exc)
-        fetched = 0
     try:
-        stocknews.fetch_idx_announcements(config) if hasattr(stocknews, "fetch_idx_announcements") else 0
+        news.fetch_idx_announcements(config)
     except Exception as exc:
         logger.warning("idx ann: %s", exc)
 
-    own = conn is None
-    if own:
-        db.init_db(config)
-        conn = db.get_connection(config)
     inserted = 0
-    try:
+    with db.session(config) as conn:
         rows = conn.execute(
             """SELECT * FROM news_cache WHERE sentiment IS NULL ORDER BY fetched_at DESC LIMIT 100"""
         ).fetchall()
@@ -343,10 +324,6 @@ def scrape_news(config: dict, conn=None) -> int:
                 r["ticker"] or "", r["title"] or "", r["url"] or "", r["summary"] or "",
             ):
                 inserted += 1
-        conn.commit()
-    finally:
-        if own:
-            conn.close()
     return inserted
 
 
@@ -361,13 +338,12 @@ Item:
 
 
 def _clean_with_ai(rows: list[dict], timeout: int = 120) -> Optional[dict[int, dict]]:
-    import stock_ai
     lines = []
     for r in rows[:30]:
         content = (r.get("content") or "")[:260].replace("\n", " ")
         lines.append(f'id={r["id"]} | ticker={r.get("ticker") or ""} | {r.get("title")} | {content}')
     prompt = CLEAN_PROMPT.format(items="\n".join(lines))
-    raw = stock_ai._run_opencode(prompt, timeout=timeout)
+    raw = ai_analysis._run_opencode(prompt, timeout=timeout)
     if not raw:
         return None
     text = raw.strip()
@@ -392,10 +368,8 @@ def _clean_with_ai(rows: list[dict], timeout: int = 120) -> Optional[dict[int, d
 
 
 def clean_raw_batch(config: dict, limit: int = 15) -> dict:
-    db.init_db(config)
-    conn = db.get_connection(config)
     summary = {"cleaned": 0, "ai": 0, "heuristic": 0, "mode": "heuristic"}
-    try:
+    with db.session(config) as conn:
         rows = db.get_uncleaned_raw(conn, limit=limit)
         if not rows:
             return summary
@@ -441,26 +415,18 @@ def clean_raw_batch(config: dict, limit: int = 15) -> dict:
             if row.get("url"):
                 db.set_news_sentiment(conn, row["url"], sentiment, score)
             summary["cleaned"] += 1
-        conn.commit()
-    finally:
-        conn.close()
     return summary
 
 
-def scrape_universe_batch(config: dict, batch_size: int = 8, conn=None) -> dict:
-    own = conn is None
-    if own:
-        db.init_db(config)
-        conn = db.get_connection(config)
+def scrape_universe_batch(config: dict, batch_size: int = 8) -> dict:
     result = {"batch": [], "profiles": 0, "fundamentals": 0, "earnings": 0, "insider": 0, "price_rows": 0}
-    try:
-        tickers = feeder.IDX_TICKERS
+    with db.session(config) as conn:
+        tickers = feed.IDX_TICKERS
         if not tickers:
             return result
         cursor = int(db.get_scrape_state(conn, "nightly_cursor", "0") or 0) % len(tickers)
         batch = [tickers[(cursor + i) % len(tickers)] for i in range(min(batch_size, len(tickers)))]
         db.set_scrape_state(conn, "nightly_cursor", str((cursor + len(batch)) % len(tickers)))
-        conn.commit()
         for ticker in batch:
             try:
                 info = scrape_company(config, ticker)
@@ -472,14 +438,11 @@ def scrape_universe_batch(config: dict, batch_size: int = 8, conn=None) -> dict:
             except Exception as exc:
                 logger.warning("nightly company %s: %s", ticker, exc)
             try:
-                result["price_rows"] += feeder.update_ticker(config, ticker, period="6mo") or 0
+                result["price_rows"] += feed.update_ticker(config, ticker, period="6mo") or 0
             except Exception as exc:
                 logger.warning("nightly price %s: %s", ticker, exc)
             time.sleep(0.2)
         result["batch"] = batch
-    finally:
-        if own:
-            conn.close()
     return result
 
 
@@ -496,26 +459,21 @@ def run_window(config: dict, now: Optional[datetime] = None, force: bool = False
     if not force and not in_window(now, nightly.get("start", "23:00"), nightly.get("end", "04:00")):
         return {"ran": False, "reason": "di luar window"}
 
-    db.init_db(config)
-    conn = db.get_connection(config)
-    try:
-        today = now.strftime("%Y-%m-%d")
+    today = now.strftime("%Y-%m-%d")
+    with db.session(config) as conn:
         once_per_night = db.get_scrape_state(conn, "nightly_daily_date") != today
-        calendar_count = news_inserted = 0
         if once_per_night:
-            if config.get("stock", {}).get("nightly_daily_calendar", True):
-                try:
-                    calendar_count = scrape_economic_calendar(config, conn)
-                except Exception as exc:
-                    logger.warning("nightly calendar: %s", exc)
-            try:
-                news_inserted = scrape_news(config, conn)
-            except Exception as exc:
-                logger.warning("nightly news: %s", exc)
             db.set_scrape_state(conn, "nightly_daily_date", today)
-            conn.commit()
-    finally:
-        conn.close()
+    calendar_count = news_inserted = 0
+    if once_per_night:
+        try:
+            calendar_count = scrape_economic_calendar(config)
+        except Exception as exc:
+            logger.warning("nightly calendar: %s", exc)
+        try:
+            news_inserted = scrape_news(config)
+        except Exception as exc:
+            logger.warning("nightly news: %s", exc)
 
     batch = scrape_universe_batch(config, batch_size=int(nightly.get("batch_size", 8)))
     cleaning = clean_raw_batch(config, limit=int(nightly.get("ai_clean_batch", 15)))
@@ -527,7 +485,7 @@ def run_window(config: dict, now: Optional[datetime] = None, force: bool = False
 
 if __name__ == "__main__":
     import sys
-    from config_loader import load_config
+    from assistant.config import load_config
     cfg = load_config()
     res = run_window(cfg, force="--force" in sys.argv or "--once" in sys.argv)
     print(json.dumps(res, ensure_ascii=False, indent=2, default=str))

@@ -6,13 +6,13 @@ import math
 import tempfile
 from pathlib import Path
 
-import financial_agent as fin
-import mcp_server
-import nightly_scraper as ns
-import security_report as sr
-import server_ops
-import stock_db as db
-import stock_portfolio as portfolio
+from assistant import db
+from assistant.finance import intelligence as fin
+from assistant.finance import nightly as ns
+from assistant.finance import portfolio
+from assistant.mcp import server as mcp_server
+from assistant.ops import security as sr
+from assistant.ops import server as server_ops
 
 
 def make_config(tmp: Path) -> dict:

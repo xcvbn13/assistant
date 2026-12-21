@@ -144,3 +144,72 @@ def format_watchlist(watchlist: list[dict], prices: dict = None) -> str:
             lines.append(f"   Alert Low: Rp {w['alert_low']:,.0f}")
 
     return "\n".join(lines)
+
+
+def format_fundamental(data: dict) -> str:
+    c = data.get("company", {})
+    m = data.get("metrics", {})
+    lines = [
+        f"🏢 *{data['ticker']} — {c.get('name') or data['ticker']}*",
+        f"Sektor: {c.get('sector') or 'N/A'} │ Skor: *{data['score']}* ({data['rating']})",
+        f"PE: {m.get('pe_ratio')} │ PB: {m.get('pb_ratio')} │ EPS: {m.get('eps')}",
+        f"Dividend: {m.get('dividend_yield')} │ Growth: {m.get('growth_yoy_pct')}% │ Margin: {m.get('net_margin_pct')}%",
+        f"Debt ratio: {m.get('debt_ratio')} │ Periode: {m.get('latest_period') or '-'}",
+    ]
+    if data.get("notes"):
+        lines.append("ℹ️ " + " ".join(data["notes"]))
+    return "\n".join(lines)
+
+
+def format_earnings(data: dict) -> str:
+    rows = data.get("earnings") or []
+    if not rows:
+        return "📭 Data earnings belum tersedia. Akan diisi nightly scraper."
+    lines = ["📈 *Earnings Monitor:*", "| Ticker | Periode | Tanggal | EPS | Est | Surprise |", "|---|---|---|---|---|---|"]
+    for e in rows[:15]:
+        lines.append(
+            f"| {e.get('ticker')} | {e.get('period')} | {e.get('report_date') or '-'} "
+            f"| {e.get('eps_actual')} | {e.get('eps_estimate')} | {e.get('surprise_pct')}% |"
+        )
+    return "\n".join(lines)
+
+
+def format_sentiment(data: dict) -> str:
+    c = data.get("counts", {})
+    label = {"POSITIVE": "🟢", "NEGATIVE": "🔴", "NETRAL": "⚪"}.get(data.get("overall"), "⚪")
+    lines = [
+        f"📰 *News Sentiment {data.get('ticker') or 'Market'}*",
+        f"{label} {data.get('overall')} — avg {data.get('avg_score')} "
+        f"(+{c.get('positive', 0)} / -{c.get('negative', 0)} / 0:{c.get('neutral', 0)}, total {data.get('total', 0)})",
+    ]
+    for n in data.get("items", [])[:8]:
+        icon = {"positive": "🟢", "negative": "🔴"}.get(n.get("sentiment"), "⚪")
+        lines.append(f"{icon} {n.get('source')}: {n.get('title')}")
+    return "\n".join(lines)
+
+
+def format_insider(data: dict) -> str:
+    rows = data.get("transactions") or []
+    if not rows:
+        return "📭 Data transaksi insider belum tersedia."
+    lines = ["🕵️ *Insider Activity:*", "| Tanggal | Ticker | Insider | Aksi | Shares |", "|---|---|---|---|---|"]
+    for i in rows[:15]:
+        lines.append(
+            f"| {i.get('txn_date') or '-'} | {i.get('ticker') or '-'} | {str(i.get('insider') or '-')[:24]} "
+            f"| {i.get('txn_type') or '-'} | {i.get('shares')} |"
+        )
+    return "\n".join(lines)
+
+
+def format_calendar(data: dict) -> str:
+    rows = data.get("events") or []
+    if not rows:
+        return "📅 Kalender ekonomi belum ada data untuk periode ini."
+    lines = [f"📅 *Economic Calendar ({data.get('days')} hari):*",
+             "| Tanggal | Negara | Event | Impact | Est | Prev |", "|---|---|---|---|---|---|"]
+    for e in rows[:20]:
+        lines.append(
+            f"| {e.get('event_date')} {e.get('event_time') or ''} | {e.get('country')} "
+            f"| {str(e.get('event'))[:45]} | {e.get('impact')} | {e.get('forecast') or '-'} | {e.get('previous') or '-'} |"
+        )
+    return "\n".join(lines)

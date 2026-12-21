@@ -1,21 +1,9 @@
 """AI analysis via OpenCode: prompt builder, model router, LLM call."""
 
-import asyncio
-import json
 import logging
-import re
-import shutil
-import subprocess
-from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
-
-_OPENCODE = (
-    shutil.which("opencode")
-    or shutil.which("opencode", path=str(Path("~/.opencode/bin").expanduser()))
-    or "opencode"
-)
 
 FLASH_MODEL = "opencode-go/deepseek-v4-flash"
 PRO_MODEL = "opencode-go/deepseek-v4-pro"
@@ -194,7 +182,7 @@ def _build_analysis_prompt(ticker: str, indicators: dict, signals: list[dict],
 def _run_opencode(prompt: str, model: str = FLASH_MODEL,
                   variant: Optional[str] = None,
                   timeout: int = 120) -> Optional[str]:
-    from agent import run_opencode
+    from assistant.ai import run_opencode
     if variant and "#" not in model:
         model = f"{model}#{variant}"
     return run_opencode(prompt, model=model, timeout=timeout)

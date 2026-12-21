@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 
-from agent import run_opencode
+from assistant.ai import run_opencode
 
 logger = logging.getLogger(__name__)
 

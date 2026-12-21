@@ -4,8 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-import stock_db as db
-import stock_feeder as feeder
+from assistant import db
 
 logger = logging.getLogger(__name__)
 
@@ -14,32 +13,24 @@ def add_buy(config: dict, ticker: str, buy_price: float, qty: int,
             buy_date: Optional[str] = None, notes: Optional[str] = None) -> int:
     if not buy_date:
         buy_date = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         pos_id = db.add_position(conn, ticker, buy_date, buy_price, qty, notes)
-        conn.commit()
         return pos_id
-    finally:
-        conn.close()
 
 
 def close_sell(config: dict, position_id: int, sell_price: float,
                sell_date: Optional[str] = None) -> Optional[dict]:
     if not sell_date:
         sell_date = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         pos = db.get_position(conn, position_id)
         if not pos:
             return None
         if pos["sell_date"]:
             return {"error": "Posisi sudah ditutup", "position": pos}
         db.close_position(conn, position_id, sell_date, sell_price)
-        conn.commit()
         pos = db.get_position(conn, position_id)
         return _compute_pnl(pos)
-    finally:
-        conn.close()
 
 
 def _compute_pnl(pos: dict) -> dict:
@@ -61,8 +52,7 @@ def _compute_pnl(pos: dict) -> dict:
 
 
 def get_portfolio_summary(config: dict) -> dict:
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         positions = db.get_portfolio(conn)
         open_positions = [p for p in positions if not p["sell_date"]]
         closed_positions = [p for p in positions if p["sell_date"] and p["buy_price"] > 0]
@@ -129,13 +119,10 @@ def get_portfolio_summary(config: dict) -> dict:
             "realized_net": realized_net,
             "open_positions": sorted(open_agg, key=lambda x: x["pnl"], reverse=True),
         }
-    finally:
-        conn.close()
 
 
 def check_alerts(config: dict) -> list[dict]:
-    conn = db.get_connection(config)
-    try:
+    with db.session(config) as conn:
         watchlist = db.get_watchlist(conn)
         alerts = []
         for w in watchlist:
@@ -160,5 +147,3 @@ def check_alerts(config: dict) -> list[dict]:
                     "notes": w.get("notes"),
                 })
         return alerts
-    finally:
-        conn.close()

@@ -4,8 +4,8 @@ import logging
 import re
 from typing import Optional
 
-import stock_db as db
-import stock_news as newsmod
+from assistant import db
+from assistant.finance import news as newsmod
 
 logger = logging.getLogger(__name__)
 

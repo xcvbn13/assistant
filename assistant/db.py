@@ -3,14 +3,18 @@
 import json
 import logging
 import sqlite3
-from datetime import date, datetime, timezone
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_DIR = "/mnt/koleksi-si-laki-laki/stock-data"
 DEFAULT_DB_PATH = f"{DEFAULT_DB_DIR}/stock.db"
+_INITIALIZED: set[str] = set()
+_INIT_LOCK = threading.Lock()
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS prices (
@@ -193,14 +197,36 @@ def get_connection(config: dict) -> sqlite3.Connection:
 
 
 def init_db(config: dict):
+    db_key = str(get_db_path(config))
+    if db_key in _INITIALIZED:
+        return
+    with _INIT_LOCK:
+        if db_key in _INITIALIZED:
+            return
+        conn = get_connection(config)
+        try:
+            conn.executescript(SCHEMA_SQL)
+            # Migrasi ringan untuk DB lama yang belum punya kolom sentiment_score.
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(news_cache)")}
+            if "sentiment_score" not in cols:
+                conn.execute("ALTER TABLE news_cache ADD COLUMN sentiment_score REAL")
+            conn.commit()
+            _INITIALIZED.add(db_key)
+        finally:
+            conn.close()
+
+
+@contextmanager
+def session(config: dict) -> Iterator[sqlite3.Connection]:
+    """Koneksi transaksional: init schema sekali, commit/rollback otomatis."""
+    init_db(config)
     conn = get_connection(config)
     try:
-        conn.executescript(SCHEMA_SQL)
-        # Migrasi ringan untuk DB lama yang belum punya kolom sentiment_score.
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(news_cache)")}
-        if "sentiment_score" not in cols:
-            conn.execute("ALTER TABLE news_cache ADD COLUMN sentiment_score REAL")
+        yield conn
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

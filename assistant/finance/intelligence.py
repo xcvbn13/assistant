@@ -5,27 +5,20 @@ Kebijakan data:
   terbaru) di-refresh on-demand lewat `refresh_ticker`.
 - Data yang jarang berubah (profil emiten, laporan fundamental, earnings,
   insider, kalender ekonomi, arsip berita + sentimen) di-scrape malam hari
-  oleh nightly_scraper dan siap dipakai tanpa request publik tambahan.
+  oleh modul nightly dan siap dipakai tanpa request publik tambahan.
 """
 
 import json
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
-import stock_analyzer
-import stock_db as db
-import stock_feeder as feeder
-import stock_formatters as fmt
-import stock_news as stocknews
-import stock_portfolio as portfolio
+from assistant import db
+from assistant.finance import ai_analysis, feed, news, portfolio
+from assistant.finance.technical import analyze_ticker, screen_market
 
 logger = logging.getLogger(__name__)
 
-
-def _open(config: dict):
-    db.init_db(config)
-    return db.get_connection(config)
 
 
 # ── On-demand refresh (fresh data) ────────────────────────────────────────────
@@ -35,16 +28,15 @@ def refresh_ticker(config: dict, ticker: str, with_news: bool = True) -> dict:
     ticker = ticker.upper().strip()
     result = {"ticker": ticker, "price_rows": 0, "profile": False, "news": 0}
     try:
-        result["price_rows"] = feeder.update_ticker(config, ticker, period="6mo")
+        result["price_rows"] = feed.update_ticker(config, ticker, period="6mo")
     except Exception as exc:
         logger.warning("refresh price %s: %s", ticker, exc)
         result["price_error"] = str(exc)
 
     try:
-        info = feeder.fetch_info(ticker)
+        info = feed.fetch_info(ticker)
         if info and info.get("name") and info.get("name") != ticker:
-            conn = _open(config)
-            try:
+            with db.session(config) as conn:
                 db.upsert_company(
                     conn, ticker,
                     name=info.get("name"), sector=info.get("sector"),
@@ -55,16 +47,13 @@ def refresh_ticker(config: dict, ticker: str, with_news: bool = True) -> dict:
                     high_52w=info.get("52w_high"), low_52w=info.get("52w_low"),
                     currency=info.get("currency", "IDR"), source="yfinance",
                 )
-                conn.commit()
-            finally:
-                conn.close()
             result["profile"] = True
     except Exception as exc:
         result["profile_error"] = str(exc)
 
     if with_news:
         try:
-            result["news"] = stocknews.fetch_rss(config, limit_per_feed=8)
+            result["news"] = news.fetch_rss(config, limit_per_feed=8)
         except Exception as exc:
             result["news_error"] = str(exc)
     return result
@@ -76,13 +65,13 @@ def refresh_tickers(config: dict, tickers: list[str], with_news: bool = False) -
         if not ticker:
             continue
         try:
-            feeder.update_ticker(config, ticker.upper(), period="5d")
+            feed.update_ticker(config, ticker.upper(), period="5d")
             refreshed.append(ticker.upper())
         except Exception as exc:
             logger.warning("refresh %s: %s", ticker, exc)
     out = {"refreshed": refreshed}
     if with_news:
-        out["news"] = stocknews.fetch_rss(config, limit_per_feed=5)
+        out["news"] = news.fetch_rss(config, limit_per_feed=5)
     return out
 
 
@@ -90,16 +79,13 @@ def refresh_tickers(config: dict, tickers: list[str], with_news: bool = False) -
 
 def scan_stocks(config: dict, min_signals: int = 2, max_pe: Optional[float] = None,
                 sector: Optional[str] = None, top_n: int = 15) -> list[dict]:
-    results = stock_analyzer.screen_market(config, min_signals=min_signals)
+    results = screen_market(config, min_signals=min_signals)
     if max_pe is not None or sector:
-        conn = _open(config)
-        try:
+        with db.session(config) as conn:
             for r in results:
                 company = db.get_company(conn, r["ticker"]) or {}
                 r["sector"] = company.get("sector")
                 r["pe_ratio"] = company.get("pe_ratio")
-        finally:
-            conn.close()
         if max_pe is not None:
             results = [r for r in results if r.get("pe_ratio") is not None and r["pe_ratio"] <= max_pe]
         if sector:
@@ -111,12 +97,9 @@ def scan_stocks(config: dict, min_signals: int = 2, max_pe: Optional[float] = No
 
 def fundamental_analysis(config: dict, ticker: str) -> dict:
     ticker = ticker.upper()
-    conn = _open(config)
-    try:
+    with db.session(config) as conn:
         company = db.get_company(conn, ticker) or {}
         rows = db.get_fundamentals(conn, ticker, limit=8)
-    finally:
-        conn.close()
 
     metrics: dict = {}
     score = 0.0
@@ -204,7 +187,7 @@ def fundamental_analysis(config: dict, ticker: str) -> dict:
 # ── 3. Technical Analyzer ─────────────────────────────────────────────────────
 
 def technical_analysis(config: dict, ticker: str) -> dict:
-    analysis = stock_analyzer.analyze_ticker(config, ticker.upper())
+    analysis = analyze_ticker(config, ticker.upper())
     if not analysis:
         return {"ticker": ticker.upper(), "error": "Data harga lokal belum cukup. Jalankan /update TICKER."}
     return {"ticker": ticker.upper(), **analysis}
@@ -213,9 +196,8 @@ def technical_analysis(config: dict, ticker: str) -> dict:
 # ── 4. News Sentiment ─────────────────────────────────────────────────────────
 
 def news_sentiment(config: dict, ticker: Optional[str] = None, limit: int = 50) -> dict:
-    from nightly_scraper import heuristic_sentiment
-    conn = _open(config)
-    try:
+    from assistant.finance.nightly import heuristic_sentiment
+    with db.session(config) as conn:
         if ticker:
             rows = conn.execute(
                 """SELECT * FROM news_cache WHERE ticker = ?
@@ -226,8 +208,6 @@ def news_sentiment(config: dict, ticker: Optional[str] = None, limit: int = 50) 
             rows = conn.execute(
                 "SELECT * FROM news_cache ORDER BY fetched_at DESC LIMIT ?", (limit,)
             ).fetchall()
-    finally:
-        conn.close()
 
     counts = {"positive": 0, "negative": 0, "neutral": 0}
     scores: list[float] = []
@@ -259,22 +239,16 @@ def news_sentiment(config: dict, ticker: Optional[str] = None, limit: int = 50) 
 # ── 5. Earnings Monitor ───────────────────────────────────────────────────────
 
 def earnings_monitor(config: dict, ticker: Optional[str] = None) -> dict:
-    conn = _open(config)
-    try:
+    with db.session(config) as conn:
         rows = db.get_earnings(conn, ticker, limit=30)
-    finally:
-        conn.close()
     return {"ticker": ticker.upper() if ticker else None, "earnings": rows}
 
 
 # ── 6. Insider Activity ───────────────────────────────────────────────────────
 
 def insider_activity(config: dict, ticker: Optional[str] = None) -> dict:
-    conn = _open(config)
-    try:
+    with db.session(config) as conn:
         rows = db.get_insider(conn, ticker, limit=30)
-    finally:
-        conn.close()
     return {"ticker": ticker.upper() if ticker else None, "transactions": rows}
 
 
@@ -282,11 +256,8 @@ def insider_activity(config: dict, ticker: Optional[str] = None) -> dict:
 
 def portfolio_tracker(config: dict, refresh: bool = False) -> dict:
     if refresh:
-        conn = _open(config)
-        try:
+        with db.session(config) as conn:
             tickers = sorted({p["ticker"] for p in db.get_portfolio(conn, only_open=True)})
-        finally:
-            conn.close()
         refresh_tickers(config, tickers)
     return portfolio.get_portfolio_summary(config)
 
@@ -294,32 +265,23 @@ def portfolio_tracker(config: dict, refresh: bool = False) -> dict:
 # ── 8. Watchlist Alert ────────────────────────────────────────────────────────
 
 def watchlist_status(config: dict, refresh: bool = False) -> dict:
-    conn = _open(config)
-    try:
+    with db.session(config) as conn:
         watchlist = db.get_watchlist(conn)
-    finally:
-        conn.close()
     if refresh:
         refresh_tickers(config, [w["ticker"] for w in watchlist])
-    conn = _open(config)
-    try:
+    with db.session(config) as conn:
         prices = {}
         for w in watchlist:
             row = db.get_latest_price(conn, w["ticker"])
             if row:
                 prices[w["ticker"]] = row["close"]
-    finally:
-        conn.close()
     return {"watchlist": watchlist, "prices": prices}
 
 
 def watchlist_alerts(config: dict, refresh: bool = False) -> dict:
     if refresh:
-        conn = _open(config)
-        try:
+        with db.session(config) as conn:
             watchlist = db.get_watchlist(conn)
-        finally:
-            conn.close()
         refresh_tickers(config, [w["ticker"] for w in watchlist])
     return {"alerts": portfolio.check_alerts(config)}
 
@@ -327,11 +289,8 @@ def watchlist_alerts(config: dict, refresh: bool = False) -> dict:
 # ── 9. Economic Calendar ──────────────────────────────────────────────────────
 
 def economic_calendar(config: dict, days: int = 7) -> dict:
-    conn = _open(config)
-    try:
+    with db.session(config) as conn:
         rows = db.get_calendar_events(conn, days=days)
-    finally:
-        conn.close()
     return {"days": days, "events": rows}
 
 
@@ -361,7 +320,6 @@ def investment_research(config: dict, ticker: str, use_ai: bool = True) -> dict:
     analysis_text = ""
     if use_ai:
         try:
-            import stock_ai
             ind = tech.get("indicators", {}) if "error" not in tech else {}
             sc = tech.get("score", {}) if "error" not in tech else {}
             met = fund.get("metrics", {})
@@ -389,7 +347,7 @@ def investment_research(config: dict, ticker: str, use_ai: bool = True) -> dict:
                 news_total=sent.get("total"), earnings=earnings_txt, insider=insider_txt,
                 updated=(fund.get("company") or {}).get("updated_at") or "-",
             )
-            analysis_text = stock_ai._run_opencode(prompt, timeout=120) or ""
+            analysis_text = ai_analysis._run_opencode(prompt, timeout=120) or ""
         except Exception as exc:
             logger.warning("research AI %s: %s", ticker, exc)
 
@@ -436,8 +394,7 @@ def morning_advice(config: dict, use_ai: bool = True) -> dict:
     ai_text = ""
     if use_ai:
         try:
-            import stock_ai
-            ai_text = stock_ai._run_opencode(
+            ai_text = ai_analysis._run_opencode(
                 MORNING_PROMPT.format(date=now.strftime("%Y-%m-%d"), rows="\n".join(rows)),
                 timeout=90,
             ) or ""
@@ -449,71 +406,3 @@ def morning_advice(config: dict, use_ai: bool = True) -> dict:
 
 
 # ── Formatting ────────────────────────────────────────────────────────────────
-
-def format_fundamental(data: dict) -> str:
-    c = data.get("company", {})
-    m = data.get("metrics", {})
-    lines = [
-        f"🏢 *{data['ticker']} — {c.get('name') or data['ticker']}*",
-        f"Sektor: {c.get('sector') or 'N/A'} │ Skor: *{data['score']}* ({data['rating']})",
-        f"PE: {m.get('pe_ratio')} │ PB: {m.get('pb_ratio')} │ EPS: {m.get('eps')}",
-        f"Dividend: {m.get('dividend_yield')} │ Growth: {m.get('growth_yoy_pct')}% │ Margin: {m.get('net_margin_pct')}%",
-        f"Debt ratio: {m.get('debt_ratio')} │ Periode: {m.get('latest_period') or '-'}",
-    ]
-    if data.get("notes"):
-        lines.append("ℹ️ " + " ".join(data["notes"]))
-    return "\n".join(lines)
-
-
-def format_earnings(data: dict) -> str:
-    rows = data.get("earnings") or []
-    if not rows:
-        return "📭 Data earnings belum tersedia. Akan diisi nightly scraper."
-    lines = ["📈 *Earnings Monitor:*", "| Ticker | Periode | Tanggal | EPS | Est | Surprise |", "|---|---|---|---|---|---|"]
-    for e in rows[:15]:
-        lines.append(
-            f"| {e.get('ticker')} | {e.get('period')} | {e.get('report_date') or '-'} "
-            f"| {e.get('eps_actual')} | {e.get('eps_estimate')} | {e.get('surprise_pct')}% |"
-        )
-    return "\n".join(lines)
-
-
-def format_sentiment(data: dict) -> str:
-    c = data.get("counts", {})
-    label = {"POSITIVE": "🟢", "NEGATIVE": "🔴", "NETRAL": "⚪"}.get(data.get("overall"), "⚪")
-    lines = [
-        f"📰 *News Sentiment {data.get('ticker') or 'Market'}*",
-        f"{label} {data.get('overall')} — avg {data.get('avg_score')} "
-        f"(+{c.get('positive', 0)} / -{c.get('negative', 0)} / 0:{c.get('neutral', 0)}, total {data.get('total', 0)})",
-    ]
-    for n in data.get("items", [])[:8]:
-        icon = {"positive": "🟢", "negative": "🔴"}.get(n.get("sentiment"), "⚪")
-        lines.append(f"{icon} {n.get('source')}: {n.get('title')}")
-    return "\n".join(lines)
-
-
-def format_insider(data: dict) -> str:
-    rows = data.get("transactions") or []
-    if not rows:
-        return "📭 Data transaksi insider belum tersedia."
-    lines = ["🕵️ *Insider Activity:*", "| Tanggal | Ticker | Insider | Aksi | Shares |", "|---|---|---|---|---|"]
-    for i in rows[:15]:
-        lines.append(
-            f"| {i.get('txn_date') or '-'} | {i.get('ticker') or '-'} | {str(i.get('insider') or '-')[:24]} "
-            f"| {i.get('txn_type') or '-'} | {i.get('shares')} |"
-        )
-    return "\n".join(lines)
-
-
-def format_calendar(data: dict) -> str:
-    rows = data.get("events") or []
-    if not rows:
-        return "📅 Kalender ekonomi belum ada data untuk periode ini."
-    lines = [f"📅 *Economic Calendar ({data.get('days')} hari):*",
-             "| Tanggal | Negara | Event | Impact | Est | Prev |", "|---|---|---|---|---|---|"]
-    for e in rows[:20]:
-        lines.append(
-            f"| {e.get('event_date')} {e.get('event_time') or ''} | {e.get('country')} "
-            f"| {str(e.get('event'))[:45]} | {e.get('impact')} | {e.get('forecast') or '-'} | {e.get('previous') or '-'} |"
-        )
-    return "\n".join(lines)
